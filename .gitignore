@@ -1,0 +1,9 @@
+**/target/
+node_modules/
+.expo/
+__pycache__/
+*.py[cod]
+clients/python/.venv/
+clients/php/.env
+clients/mobile/.env
+.DS_Store
