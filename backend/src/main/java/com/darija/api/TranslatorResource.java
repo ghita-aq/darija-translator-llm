@@ -3,9 +3,11 @@ package com.darija.api;
 import com.darija.api.model.ErrorResponse;
 import com.darija.api.model.TranslationRequest;
 import com.darija.api.model.TranslationResponse;
+import com.darija.security.EnvironmentIdentityStore;
 import com.darija.service.TranslationProviderException;
 import com.darija.service.TranslationService;
-import jakarta.enterprise.context.RequestScoped;
+import jakarta.annotation.security.RolesAllowed;
+import jakarta.enterprise.context.Dependent;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
@@ -17,7 +19,8 @@ import jakarta.ws.rs.core.Response;
 @Path("/translate")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
-@RequestScoped
+@Dependent
+@RolesAllowed(EnvironmentIdentityStore.TRANSLATOR_ROLE)
 public class TranslatorResource {
     private final TranslationService translationService;
 

@@ -1,9 +1,9 @@
 package com.darija.service;
 
-import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Dependent;
 import jakarta.inject.Inject;
 
-@ApplicationScoped
+@Dependent
 public class TranslationService {
     private final TranslationProvider translationProvider;
 

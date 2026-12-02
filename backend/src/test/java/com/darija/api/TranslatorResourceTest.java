@@ -43,6 +43,12 @@ class TranslatorResourceTest {
             assertEquals(400, response.getStatus());
             assertEquals("INVALID_REQUEST", assertInstanceOf(ErrorResponse.class, response.getEntity()).getCode());
         }
+
+        try (Response response = new RequestProcessingExceptionMapper().toResponse(
+                new jakarta.ws.rs.ProcessingException("malformed request body"))) {
+            assertEquals(400, response.getStatus());
+            assertEquals("INVALID_REQUEST", assertInstanceOf(ErrorResponse.class, response.getEntity()).getCode());
+        }
     }
 
     @Test
