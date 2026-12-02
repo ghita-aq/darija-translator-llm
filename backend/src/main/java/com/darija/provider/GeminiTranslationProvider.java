@@ -17,7 +17,7 @@ import java.util.Map;
 
 @ApplicationScoped
 public class GeminiTranslationProvider implements TranslationProvider {
-    private static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final String API_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
 
     private final HttpClient httpClient;

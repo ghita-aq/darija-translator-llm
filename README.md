@@ -1,0 +1,130 @@
+# LLM Darija Translator
+
+A shared Jakarta REST service translates submitted text into Moroccan Arabic (Darija) using Google Gemini. The service protects the API with Jakarta Security HTTP Basic authentication and is consumed by a Manifest V3 Chrome side panel, a PHP web client, a Python CLI, and an Expo/React Native app.
+
+## Architecture and API
+
+```mermaid
+graph LR
+Chrome[Chrome side panel] --> API[Jakarta REST API]
+PHP[PHP web client] --> API
+Python[Python CLI] --> API
+Mobile[React Native app] --> API
+API --> Auth[Jakarta Security Basic authentication]
+Auth --> Resource[TranslatorResource]
+Resource --> Service[TranslationService]
+Service --> Gemini[Hosted Gemini API]
+```
+
+`POST /darija-translator-api/api/translate` accepts:
+
+```json
+{"text":"Good morning"}
+```
+
+Authenticated success response:
+
+```json
+{"translation":"..."}
+```
+
+Errors use a flat JSON shape, for example `{"code":"INVALID_INPUT","message":"The 'text' field must not be blank."}`. Blank/missing input returns `400`, missing or incorrect Basic credentials return `401`, and upstream translation failures return `502`. The endpoint accepts JSON only. The API key is used only by the backend and is never included in a client.
+
+See [the class diagram](docs/class-diagram.puml), [the deployment diagram](docs/deployment-diagram.puml), and [the demo script](docs/demo-script.md).
+
+## Prerequisites
+
+- Java 17 or later and Maven 3.9 or later.
+- Payara Micro 7.2026.7 (or a compatible Jakarta EE runtime supporting Jakarta REST, Jakarta Security, CDI, and Servlet).
+- Node.js 22.13 or later for the Chrome extension tests and Expo mobile project.
+- Python 3.10 or later for the Python client.
+- PHP 8.1 or later with the CLI and HTTP stream wrapper for the PHP client.
+- Chrome 116 or later for the side-panel extension; an Android/iOS simulator or device for mobile runtime testing.
+- A Google Gemini API key for live translations. Without it, authenticated requests return the safe provider error response.
+
+## Backend configuration and run
+
+Set these variables in the backend server process. Use actual secrets only in your local environment or secret manager; never commit them.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `API_USERNAME` | Yes | HTTP Basic username accepted by the API |
+| `API_PASSWORD` | Yes | HTTP Basic password accepted by the API |
+| `GEMINI_API_KEY` | For live translation | Google Gemini credential; server-side only |
+| `GEMINI_MODEL` | No | Gemini model; defaults to `gemini-3.5-flash-lite` |
+| `CORS_ALLOWED_ORIGINS` | For browser clients | Comma-separated exact browser origins; set the Chrome extension origin here |
+
+PowerShell example from the repository root:
+
+```powershell
+$env:API_USERNAME = 'api-demo'
+$env:API_PASSWORD = 'replace-with-a-local-password'
+$env:GEMINI_API_KEY = 'replace-with-your-server-side-key'
+$env:GEMINI_MODEL = 'gemini-3.5-flash-lite'
+# After loading the unpacked extension, replace this with its exact chrome-extension:// ID.
+$env:CORS_ALLOWED_ORIGINS = 'chrome-extension://your-extension-id'
+
+mvn -f backend\pom.xml package
+mvn -f backend\pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get '-Dartifact=fish.payara.extras:payara-micro:7.2026.7' '-Dtransitive=false'
+$payaraJar = Join-Path $env:USERPROFILE '.m2\repository\fish\payara\extras\payara-micro\7.2026.7\payara-micro-7.2026.7.jar'
+java -jar $payaraJar '--deploy' 'backend\target\darija-translator-api.war' '--port' '8080'
+```
+
+The API is then available at `http://localhost:8080/darija-translator-api/api/translate`. `API_USERNAME` and `API_PASSWORD` must also be set in each client process that uses server-side environment configuration. For remote deployments, use HTTPS and a managed secret store.
+
+The CORS filter allows only exact origins listed in `CORS_ALLOWED_ORIGINS`; an empty list denies browser origins. For Chrome, configure `chrome-extension://<extension-id>`. CORS is not authentication: all translation requests still require Basic credentials.
+
+## Client setup
+
+### Chrome extension
+
+Load `clients/chrome-extension/` as an unpacked extension from `chrome://extensions`. Copy its generated extension ID into the backend's `CORS_ALLOWED_ORIGINS`, restart the backend, open the side panel, enter the endpoint and API credentials, then approve the host-access prompt. Selecting webpage text and choosing **Translate selection to Darija** opens the side panel and submits the selection. The extension stores only the API URL and user-entered Basic credentials in extension-local storage; it never contains `GEMINI_API_KEY`. Detailed steps: [Chrome client README](clients/chrome-extension/README.md).
+
+### PHP client
+
+Set `API_URL`, `API_USERNAME`, and `API_PASSWORD` in the PHP process environment, then run `php -S 127.0.0.1:8081 -t clients/php`. Open `http://127.0.0.1:8081`. The PHP process forwards the credentials server-to-server and escapes user and translation text in its HTML output. See [PHP client README](clients/php/README.md).
+
+### Python client
+
+Set the same client environment variables and run `python clients/python/app.py`. It supports an interactive prompt or one-shot `python clients/python/app.py --text 'Hello'`. See [Python client README](clients/python/README.md).
+
+### React Native client
+
+From the repository root, run `npm --prefix clients/mobile ci` and then `npm --prefix clients/mobile start`. The default endpoint targets the Android emulator (`10.0.2.2`); edit it in the app for an iOS simulator or a device-reachable HTTPS endpoint. Credentials stay in screen state and are not persisted. See [mobile client README](clients/mobile/README.md).
+
+Remote client endpoints must use HTTPS. HTTP is accepted only for local development/loopback targets.
+
+## Verification
+
+Run the backend unit tests and client suites from the repository root:
+
+```powershell
+mvn -f backend\pom.xml test
+npm --prefix clients/chrome-extension test
+python -m unittest discover -s clients/python/tests -p 'test_*.py'
+npm --prefix clients/mobile test
+Push-Location clients/mobile
+npx expo install --check
+npx expo export --platform android --output-dir .expo\export-check
+Pop-Location
+php -l clients/php\index.php
+```
+
+For a live authenticated API check, with the backend environment set in the current PowerShell session:
+
+```powershell
+$body = @{ text = 'Good morning' } | ConvertTo-Json -Compress
+$pair = '{0}:{1}' -f $env:API_USERNAME, $env:API_PASSWORD
+$token = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair))
+Invoke-RestMethod -Uri 'http://localhost:8080/darija-translator-api/api/translate' `
+  -Method Post -Headers @{ Authorization = "Basic $token" } `
+  -ContentType 'application/json' -Body $body
+```
+
+Backend tests cover translation mapping, blank/malformed requests, safe provider failures, and identity-store credential acceptance/rejection. Chrome and mobile tests cover success/error UI behavior, credentials, selection handoff, and endpoint validation. Live provider success requires a working Gemini key. Manual Chrome, PHP, and simulator/device checks are described in the client instructions; they were not runnable in the current environment where Chrome, PHP, and `adb` are unavailable.
+
+## Demo and repository history
+
+The repository has feature-oriented commits for the API, authentication, Chrome, PHP, Python, mobile, and documentation. Run `git log --oneline` to review them.
+
+A timed five-minute walkthrough is in [docs/demo-script.md](docs/demo-script.md). The actual demo video has **not** been recorded; save the final recording as `docs/demo-video.mp4` after configuring Gemini and using a machine with Chrome, PHP, and a mobile simulator/device.
