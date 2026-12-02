@@ -1,0 +1,28 @@
+{
+  "name": "darija-translator-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo/AppEntry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "test": "jest --runInBand"
+  },
+  "dependencies": {
+    "base64-js": "^1.5.1",
+    "expo": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "^14.1.1",
+    "jest": "^30.5.2",
+    "jest-expo": "~58.0.16",
+    "react-test-renderer": "19.3.0"
+  },
+  "jest": {
+    "preset": "jest-expo"
+  }
+}

@@ -1,5 +1,6 @@
 **/target/
 node_modules/
+.npm-cache/
 .expo/
 __pycache__/
 *.py[cod]
