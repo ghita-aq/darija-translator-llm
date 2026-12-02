@@ -1,0 +1,7 @@
+{
+  "name": "darija-translator-chrome-extension",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

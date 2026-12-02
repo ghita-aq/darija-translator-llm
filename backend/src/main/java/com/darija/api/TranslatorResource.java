@@ -6,10 +6,12 @@ import com.darija.api.model.TranslationResponse;
 import com.darija.security.EnvironmentIdentityStore;
 import com.darija.service.TranslationProviderException;
 import com.darija.service.TranslationService;
+import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.Dependent;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -44,5 +46,11 @@ public class TranslatorResource {
                     .entity(new ErrorResponse("TRANSLATION_UNAVAILABLE", "The translation provider is unavailable."))
                     .build();
         }
+    }
+
+    @OPTIONS
+    @PermitAll
+    public Response preflight() {
+        return Response.noContent().build();
     }
 }

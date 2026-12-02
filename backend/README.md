@@ -12,8 +12,10 @@ Set these variables in the server process environment; do not put real values in
 | `API_PASSWORD` | Basic-auth password accepted by the translation API | Yes |
 | `GEMINI_API_KEY` | Server-side Google Gemini credential | Yes, for live translations |
 | `GEMINI_MODEL` | Gemini model name; defaults to `gemini-2.5-flash` | No |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated exact browser origins allowed to call the API | No |
 
 The API uses HTTP Basic authentication and grants the `translator` role only when both configured credentials match. If either credential is absent, authentication fails closed.
+For the Chrome extension, add its `chrome-extension://<extension-id>` origin to `CORS_ALLOWED_ORIGINS`; origins not explicitly listed are denied.
 
 ## Build and deploy
 

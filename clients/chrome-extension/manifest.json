@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Darija Translator",
+  "version": "1.0.0",
+  "description": "Translate selected webpage text into Moroccan Arabic (Darija).",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "contextMenus",
+    "sidePanel",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open Darija Translator"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}
