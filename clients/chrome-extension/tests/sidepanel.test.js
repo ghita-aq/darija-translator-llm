@@ -166,7 +166,7 @@ test("shows the safe provider error returned by the API", async () => {
       ok: false,
       status: 502,
       async json() {
-        return { error: { code: "TRANSLATION_UNAVAILABLE", message: "The translation provider is unavailable." } };
+        return { code: "TRANSLATION_UNAVAILABLE", message: "The translation provider is unavailable." };
       }
     })
   });

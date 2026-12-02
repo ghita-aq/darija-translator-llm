@@ -95,7 +95,7 @@ async function translateText() {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(body.error?.message || `Translation request failed (HTTP ${response.status}).`);
+      throw new Error(body.message || body.error?.message || `Translation request failed (HTTP ${response.status}).`);
     }
     if (typeof body.translation !== "string" || !body.translation.trim()) {
       throw new Error("The API returned an empty translation.");

@@ -62,9 +62,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $responseData = json_decode($responseBody, true);
                 if ($statusCode < 200 || $statusCode >= 300) {
                     $providerMessage = is_array($responseData)
-                        && is_array($responseData['error'] ?? null)
-                        && is_string($responseData['error']['message'] ?? null)
-                        ? $responseData['error']['message']
+                        && is_string($responseData['message'] ?? null)
+                        ? $responseData['message']
                         : null;
                     $error = $providerMessage ?: "The API returned HTTP {$statusCode}.";
                 } elseif (!is_array($responseData)
