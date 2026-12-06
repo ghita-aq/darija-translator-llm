@@ -1,6 +1,6 @@
 # LLM Darija Translator
 
-A shared Jakarta REST service translates submitted text into Moroccan Arabic (Darija) using Google Gemini. The service protects the API with Jakarta Security HTTP Basic authentication and is consumed by a Manifest V3 Chrome side panel, a PHP web client, a Python CLI, and an Expo/React Native app.
+A shared Jakarta REST service translates text and uploaded speech into Moroccan Arabic (Darija) using Google Gemini. For audio, it detects the original speech, returns its transcription, and translates that text. The service protects the API with Jakarta Security HTTP Basic authentication and is consumed by a Manifest V3 Chrome side panel, a PHP web client, a Python CLI, and an Expo/React Native app.
 
 ## Architecture and API
 
@@ -13,7 +13,9 @@ Mobile[React Native app] --> API
 API --> Auth[Jakarta Security Basic authentication]
 Auth --> Resource[TranslatorResource]
 Resource --> Service[TranslationService]
+Resource --> AudioService[AudioTranslationService]
 Service --> Gemini[Hosted Gemini API]
+AudioService --> Gemini
 ```
 
 `POST /darija-translator-api/api/translate` accepts:
@@ -28,7 +30,19 @@ Authenticated success response:
 {"translation":"..."}
 ```
 
-Errors use a flat JSON shape, for example `{"code":"INVALID_INPUT","message":"The 'text' field must not be blank."}`. Blank/missing input returns `400`, missing or incorrect Basic credentials return `401`, and upstream translation failures return `502`. The endpoint accepts JSON only. The API key is used only by the backend and is never included in a client.
+`POST /darija-translator-api/api/translate/audio` accepts Base64 audio and its MIME type:
+
+```json
+{"audioBase64":"<Base64-encoded audio bytes>","mimeType":"audio/wav"}
+```
+
+It returns both the recognized source speech and the Darija translation:
+
+```json
+{"transcription":"Good morning.","translation":"..."}
+```
+
+Both endpoints use JSON and the same HTTP Basic authentication. Blank/malformed input and unsupported audio return `400`; audio larger than 10 MiB returns `413`; missing or incorrect credentials return `401`; upstream provider failures return `502`. Supported audio MIME types include WAV, MP3/MPEG, AAC, AIFF, M4A/MP4, OGG, OPUS, FLAC, WEBM, PCM, A-law, and mu-law formats listed by the API. The Gemini key is used only by the backend and is never included in a client.
 
 See [the class diagram](docs/class-diagram.puml), [the deployment diagram](docs/deployment-diagram.puml), and [the demo script](docs/demo-script.md).
 
@@ -80,21 +94,25 @@ The CORS filter allows only exact origins listed in `CORS_ALLOWED_ORIGINS`; an e
 
 ### Chrome extension
 
-Load `clients/chrome-extension/` as an unpacked extension from `chrome://extensions`. Copy its generated extension ID into the backend's `CORS_ALLOWED_ORIGINS`, restart the backend, open the side panel, enter the endpoint and API credentials, then approve the host-access prompt. Selecting webpage text and choosing **Translate selection to Darija** opens the side panel and submits the selection. The extension stores only the API URL and user-entered Basic credentials in extension-local storage; it never contains `GEMINI_API_KEY`. Detailed steps: [Chrome client README](clients/chrome-extension/README.md).
+Load `clients/chrome-extension/` as an unpacked extension from `chrome://extensions`. Copy its generated extension ID into the backend's `CORS_ALLOWED_ORIGINS`, restart the backend, open the side panel, enter the endpoint and API credentials, then approve the host-access prompt. Selecting webpage text and choosing **Translate selection to Darija** opens the side panel and submits the selection. The side panel can also upload an audio file and display the detected text and translation. The extension stores only the API URL and user-entered Basic credentials in extension-local storage; it never contains `GEMINI_API_KEY`. Detailed steps: [Chrome client README](clients/chrome-extension/README.md).
 
 ### PHP client
 
-Set `API_URL`, `API_USERNAME`, and `API_PASSWORD` in the PHP process environment, then run `php -S 127.0.0.1:8081 -t clients/php`. Open `http://127.0.0.1:8081`. The PHP process forwards the credentials server-to-server and escapes user and translation text in its HTML output. See [PHP client README](clients/php/README.md).
+Set `API_URL`, `API_USERNAME`, and `API_PASSWORD` in the PHP process environment, then start PHP with upload limits supporting 10 MiB audio files. Open `http://127.0.0.1:8081`; the form accepts text or an audio file and displays the detected speech when audio is submitted. The PHP process forwards credentials server-to-server and escapes user, transcription, and translation text in its HTML output. See [PHP client README](clients/php/README.md).
 
 ### Python client
 
-Set the same client environment variables and run `python clients/python/app.py`. It supports an interactive prompt or one-shot `python clients/python/app.py --text 'Hello'`. See [Python client README](clients/python/README.md).
+Set the same client environment variables and run `python clients/python/app.py`. It supports an interactive prompt, one-shot `--text 'Hello'`, or `--audio path\to\speech.wav`; audio mode prints both the transcript and Darija translation. See [Python client README](clients/python/README.md).
 
 ### React Native client
 
-From the repository root, run `npm --prefix clients/mobile ci` and then `npm --prefix clients/mobile start`. The default endpoint targets the Android emulator (`10.0.2.2`); edit it in the app for an iOS simulator or a device-reachable HTTPS endpoint. Credentials stay in screen state and are not persisted. See [mobile client README](clients/mobile/README.md).
+From the repository root, run `npm --prefix clients/mobile ci` and then `npm --prefix clients/mobile start`. The app supports audio file selection and displays the transcript with the translation. The default endpoint targets the Android emulator (`10.0.2.2`); edit it in the app for an iOS simulator or a device-reachable HTTPS endpoint. Credentials stay in screen state and are not persisted. See [mobile client README](clients/mobile/README.md).
 
 Remote client endpoints must use HTTPS. HTTP is accepted only for local development/loopback targets.
+
+### Audio input limits
+
+Clients select an audio file (they do not record from the microphone). The API accepts audio up to 10 MiB and validates the MIME type before sending it to the configured Gemini model. The selected model must support audio input; configure `GEMINI_MODEL` server-side as needed. Audio and API credentials travel only to the backend; the Gemini API key remains server-side.
 
 ## Verification
 
@@ -123,10 +141,10 @@ Invoke-RestMethod -Uri 'http://localhost:8080/darija-translator-api/api/translat
   -ContentType 'application/json' -Body $body
 ```
 
-Backend tests cover translation mapping, blank/malformed requests, safe provider failures, and identity-store credential acceptance/rejection. Chrome and mobile tests cover success/error UI behavior, credentials, selection handoff, and endpoint validation. Live provider success requires a working Gemini key. Manual Chrome, PHP, and simulator/device checks are described in the client instructions; they were not runnable in the current environment where Chrome, PHP, and `adb` are unavailable.
+Backend tests cover text/audio translation mapping, blank/malformed/unsupported/oversized audio, safe provider failures, and identity-store credential acceptance/rejection. Chrome and mobile tests cover text/audio submission, credentials, selection handoff, and endpoint validation; Python tests cover authenticated audio requests and file validation. Live provider success requires a working Gemini key. Manual Chrome and simulator/device checks are described in the client instructions.
 
 ## Demo and repository history
 
-The repository has feature-oriented commits for the API, authentication, Chrome, PHP, Python, mobile, and documentation. Run `git log --oneline` to review them.
+The repository has feature-oriented commits for the API, authentication, Chrome, PHP, Python, mobile, and documentation. Run `git log --oneline` to review them. The audio feature's step-by-step client workflow and commit plan are in [audio-feature-workflow.md](docs/audio-feature-workflow.md).
 
 A timed five-minute walkthrough is in [docs/demo-script.md](docs/demo-script.md). The actual demo video has **not** been recorded; save the final recording as `docs/demo-video.mp4` after configuring Gemini and using a machine with Chrome, PHP, and a mobile simulator/device.

@@ -23,7 +23,7 @@ node "Application server\nPayara Micro / Jakarta EE" {
   component "Jakarta REST\nTranslatorResource" as RestApi
   component "Jakarta Security\nHTTP Basic + IdentityStore" as BasicAuth
   component "Jakarta Servlet\nCORS allowlist" as Cors
-  component "TranslationService +\nGemini adapter" as Translator
+  component "TranslationService + AudioTranslationService\nGemini text/audio adapters" as Translator
 }
 
 cloud "Google Generative Language API" {
@@ -37,8 +37,8 @@ MobileClient --> RestApi : HTTPS / JSON + Basic
 ApiWar -down-> RestApi
 RestApi --> BasicAuth : authenticate / authorize
 RestApi --> Cors : browser-origin headers
-RestApi --> Translator : validated text
-Translator --> Gemini : HTTPS / JSON\nGEMINI_API_KEY server-side
+RestApi --> Translator : validated text or audio
+Translator --> Gemini : HTTPS / JSON\ntranscribe + translate\nGEMINI_API_KEY server-side
 
 note bottom of ApiWar
   Server environment:
