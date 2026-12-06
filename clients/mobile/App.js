@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { fromByteArray } from "base64-js";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -16,12 +18,36 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL
   || "http://10.0.2.2:8080/darija-translator-api/api/translate";
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+const SUPPORTED_AUDIO_TYPES = new Set([
+  "audio/aac", "audio/aiff", "audio/alaw", "audio/flac", "audio/l16", "audio/m4a",
+  "audio/mp3", "audio/mp4", "audio/mpeg", "audio/mulaw", "audio/ogg", "audio/opus",
+  "audio/wav", "audio/webm"
+]);
+const AUDIO_MIME_TYPES_BY_EXTENSION = {
+  aac: "audio/aac",
+  aif: "audio/aiff",
+  aiff: "audio/aiff",
+  alaw: "audio/alaw",
+  flac: "audio/flac",
+  l16: "audio/l16",
+  m4a: "audio/m4a",
+  mp3: "audio/mp3",
+  mp4: "audio/mp4",
+  mulaw: "audio/mulaw",
+  ogg: "audio/ogg",
+  opus: "audio/opus",
+  wav: "audio/wav",
+  webm: "audio/webm"
+};
 
 export default function App() {
   const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [text, setText] = useState("");
+  const [audioFile, setAudioFile] = useState(null);
+  const [transcription, setTranscription] = useState("");
   const [translation, setTranslation] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -40,6 +66,7 @@ export default function App() {
 
     setLoading(true);
     setError("");
+    setTranscription("");
     setTranslation("");
     try {
       const endpoint = validateApiUrl(apiUrl);
@@ -59,6 +86,94 @@ export default function App() {
       if (typeof body.translation !== "string" || !body.translation.trim()) {
         throw new Error("The API returned an empty translation.");
       }
+      setTranslation(body.translation.trim());
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the translation API.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function pickAudio() {
+    setError("");
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["audio/*"],
+        copyToCacheDirectory: true
+      });
+      if (result.canceled) {
+        return;
+      }
+
+      const asset = result.assets?.[0];
+      if (!asset?.uri || !asset.name) {
+        throw new Error("Could not read the selected audio file.");
+      }
+      if (typeof asset.size === "number" && (asset.size === 0 || asset.size > MAX_AUDIO_BYTES)) {
+        throw new Error("Choose a non-empty audio file that is 10 MiB or smaller.");
+      }
+
+      const mimeType = getAudioMimeType(asset);
+      if (!SUPPORTED_AUDIO_TYPES.has(mimeType)) {
+        throw new Error("Choose a supported audio format (WAV, MP3, AAC, M4A, OGG, OPUS, FLAC, or WEBM).");
+      }
+
+      setAudioFile({ ...asset, mimeType });
+      setTranscription("");
+      setTranslation("");
+    } catch (pickerError) {
+      setError(pickerError.message || "Could not choose an audio file.");
+    }
+  }
+
+  async function translateAudio() {
+    if (!audioFile) {
+      setError("Choose an audio file to translate.");
+      setTranscription("");
+      setTranslation("");
+      return;
+    }
+    if (!username || !password) {
+      setError("Enter your API Basic-auth username and password.");
+      setTranscription("");
+      setTranslation("");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setTranscription("");
+    setTranslation("");
+    try {
+      const endpoint = new URL(validateApiUrl(apiUrl));
+      endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/audio`;
+      const audioBase64 = await FileSystem.readAsStringAsync(audioFile.uri, {
+        encoding: FileSystem.EncodingType.Base64
+      });
+      if (!audioBase64 || audioBase64.length > Math.ceil(MAX_AUDIO_BYTES / 3) * 4) {
+        throw new Error("Choose a non-empty audio file that is 10 MiB or smaller.");
+      }
+
+      const response = await fetch(endpoint.toString(), {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Authorization": `Basic ${encodeBasicCredentials(username, password)}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ audioBase64, mimeType: audioFile.mimeType })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.message || body.error?.message || `Audio request failed (HTTP ${response.status}).`);
+      }
+      if (typeof body.transcription !== "string" || !body.transcription.trim()) {
+        throw new Error("The API returned an empty transcription.");
+      }
+      if (typeof body.translation !== "string" || !body.translation.trim()) {
+        throw new Error("The API returned an empty translation.");
+      }
+      setTranscription(body.transcription.trim());
       setTranslation(body.translation.trim());
     } catch (requestError) {
       setError(requestError.message || "Could not reach the translation API.");
@@ -142,6 +257,31 @@ export default function App() {
               </Pressable>
             </View>
 
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Audio to translate</Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={loading}
+                onPress={pickAudio}
+                style={({ pressed }) => [styles.button, styles.secondaryButton, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
+              >
+                <Text style={styles.buttonText}>Choose audio file</Text>
+              </Pressable>
+              {audioFile ? <Text style={styles.selectedAudio}>Selected: {audioFile.name}</Text> : null}
+              <Pressable
+                accessibilityRole="button"
+                disabled={loading}
+                onPress={translateAudio}
+                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text style={styles.buttonText}>Transcribe and translate</Text>
+                )}
+              </Pressable>
+            </View>
+
             {error ? (
               <Text accessibilityRole="alert" style={styles.error}>
                 {error}
@@ -150,6 +290,14 @@ export default function App() {
 
             {translation ? (
               <View style={styles.result}>
+                {transcription ? (
+                  <>
+                    <Text style={styles.sectionTitle}>Detected text</Text>
+                    <Text accessibilityLabel="Detected text" style={styles.translation}>
+                      {transcription}
+                    </Text>
+                  </>
+                ) : null}
                 <Text style={styles.sectionTitle}>Translation</Text>
                 <Text accessibilityLabel="Darija translation" style={styles.translation}>
                   {translation}
@@ -161,6 +309,15 @@ export default function App() {
       </SafeAreaView>
     </SafeAreaProvider>
   );
+}
+
+function getAudioMimeType(asset) {
+  const declaredType = asset.mimeType?.split(";")[0].trim().toLowerCase();
+  if (declaredType && SUPPORTED_AUDIO_TYPES.has(declaredType)) {
+    return declaredType;
+  }
+  const extension = asset.name.split(".").pop().toLowerCase();
+  return AUDIO_MIME_TYPES_BY_EXTENSION[extension] || declaredType || "";
 }
 
 function validateApiUrl(value) {
@@ -284,6 +441,13 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontSize: 15,
     fontWeight: "700"
+  },
+  secondaryButton: {
+    backgroundColor: "#47617f"
+  },
+  selectedAudio: {
+    color: "#526173",
+    marginTop: 10
   },
   error: {
     borderRadius: 9,
