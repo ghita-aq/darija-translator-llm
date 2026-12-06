@@ -1,6 +1,6 @@
 # LLM Darija Translator
 
-A shared Jakarta REST service translates text and uploaded speech into Moroccan Arabic (Darija) using Google Gemini. For audio, it detects the original speech, returns its transcription, and translates that text. The service protects the API with Jakarta Security HTTP Basic authentication and is consumed by a Manifest V3 Chrome side panel, a PHP web client, a Python CLI, and an Expo/React Native app.
+A shared Jakarta REST service translates text and recorded speech into Moroccan Arabic (Darija) using Google Gemini. For audio, it detects the original speech, returns its transcription, and translates that text. The service protects the API with Jakarta Security HTTP Basic authentication and is consumed by a Manifest V3 Chrome side panel, a PHP web client, a Python CLI, and an Expo/React Native app.
 
 ## Architecture and API
 
@@ -94,25 +94,25 @@ The CORS filter allows only exact origins listed in `CORS_ALLOWED_ORIGINS`; an e
 
 ### Chrome extension
 
-Load `clients/chrome-extension/` as an unpacked extension from `chrome://extensions`. Copy its generated extension ID into the backend's `CORS_ALLOWED_ORIGINS`, restart the backend, open the side panel, enter the endpoint and API credentials, then approve the host-access prompt. Selecting webpage text and choosing **Translate selection to Darija** opens the side panel and submits the selection. The side panel can also upload an audio file and display the detected text and translation. The extension stores only the API URL and user-entered Basic credentials in extension-local storage; it never contains `GEMINI_API_KEY`. Detailed steps: [Chrome client README](clients/chrome-extension/README.md).
+Load `clients/chrome-extension/` as an unpacked extension from `chrome://extensions`. Copy its generated extension ID into the backend's `CORS_ALLOWED_ORIGINS`, restart the backend, open the side panel, enter the endpoint and API credentials, then approve the host-access prompt. Selecting webpage text and choosing **Translate selection to Darija** opens the side panel and submits the selection. Click **Record voice**, grant microphone access, then click **Stop recording & translate** to send the recording and display its transcript and translation. The extension stores only the API URL and user-entered Basic credentials in extension-local storage; it never contains `GEMINI_API_KEY`. Detailed steps: [Chrome client README](clients/chrome-extension/README.md).
 
 ### PHP client
 
-Set `API_URL`, `API_USERNAME`, and `API_PASSWORD` in the PHP process environment, then start PHP with upload limits supporting 10 MiB audio files. Open `http://127.0.0.1:8081`; the form accepts text or an audio file and displays the detected speech when audio is submitted. The PHP process forwards credentials server-to-server and escapes user, transcription, and translation text in its HTML output. See [PHP client README](clients/php/README.md).
+Set `API_URL`, `API_USERNAME`, and `API_PASSWORD` in the PHP process environment, then start PHP with a 14 MiB POST limit for Base64 recordings. Open `http://127.0.0.1:8081`; the form accepts text or records speech from the browser microphone and displays the detected transcript and translation. The PHP process forwards credentials server-to-server and escapes user, transcription, and translation text in its HTML output. See [PHP client README](clients/php/README.md).
 
 ### Python client
 
-Set the same client environment variables and run `python clients/python/app.py`. It supports an interactive prompt, one-shot `--text 'Hello'`, or `--audio path\to\speech.wav`; audio mode prints both the transcript and Darija translation. See [Python client README](clients/python/README.md).
+Install the microphone dependencies with `python -m pip install -r clients/python/requirements.txt`, set the same client environment variables, and run `python clients/python/app.py`. Type `r` at the interactive prompt or use `--record` to record directly from the microphone; `--text 'Hello'` remains available for one-shot text translation. Audio mode prints both the transcript and Darija translation. See [Python client README](clients/python/README.md).
 
 ### React Native client
 
-From the repository root, run `npm --prefix clients/mobile ci` and then `npm --prefix clients/mobile start`. The app supports audio file selection and displays the transcript with the translation. The default endpoint targets the Android emulator (`10.0.2.2`); edit it in the app for an iOS simulator or a device-reachable HTTPS endpoint. Credentials stay in screen state and are not persisted. See [mobile client README](clients/mobile/README.md).
+From the repository root, run `npm --prefix clients/mobile ci` and then `npm --prefix clients/mobile start`. Grant microphone access when prompted, tap **Record voice**, then tap **Stop recording and translate** to submit the recording and view its transcript and translation. The default endpoint targets the Android emulator (`10.0.2.2`); edit it in the app for an iOS simulator or a device-reachable HTTPS endpoint. Credentials stay in screen state and are not persisted. See [mobile client README](clients/mobile/README.md).
 
 Remote client endpoints must use HTTPS. HTTP is accepted only for local development/loopback targets.
 
 ### Audio input limits
 
-Clients select an audio file (they do not record from the microphone). The API accepts audio up to 10 MiB and validates the MIME type before sending it to the configured Gemini model. The selected model must support audio input; configure `GEMINI_MODEL` server-side as needed. Audio and API credentials travel only to the backend; the Gemini API key remains server-side.
+Each client records speech using the device microphone and sends the captured audio to the secured API; no client asks the user to select or upload an audio file. The API accepts audio up to 10 MiB and validates the MIME type before sending it to the configured Gemini model. The selected model must support audio input; configure `GEMINI_MODEL` server-side as needed. Audio and API credentials travel only to the backend; the Gemini API key remains server-side.
 
 ## Verification
 
@@ -141,7 +141,7 @@ Invoke-RestMethod -Uri 'http://localhost:8080/darija-translator-api/api/translat
   -ContentType 'application/json' -Body $body
 ```
 
-Backend tests cover text/audio translation mapping, blank/malformed/unsupported/oversized audio, safe provider failures, and identity-store credential acceptance/rejection. Chrome and mobile tests cover text/audio submission, credentials, selection handoff, and endpoint validation; Python tests cover authenticated audio requests and file validation. Live provider success requires a working Gemini key. Manual Chrome and simulator/device checks are described in the client instructions.
+Backend tests cover text/audio translation mapping, blank/malformed/unsupported/oversized audio, safe provider failures, and identity-store credential acceptance/rejection. Chrome and mobile tests cover text/audio requests, microphone access, credentials, selection handoff, and endpoint validation; Python tests cover microphone recording, authenticated requests, and safe API errors. Live provider success requires a working Gemini key. Manual Chrome and simulator/device checks are described in the client instructions.
 
 ## Demo and repository history
 
