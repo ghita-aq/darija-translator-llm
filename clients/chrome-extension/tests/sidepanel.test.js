@@ -14,8 +14,12 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     "#api-username",
     "#api-password",
     "#source-text",
+    "#audio-form",
+    "#audio-file",
+    "#audio-button",
     "#translate-button",
     "#status",
+    "#transcription-result",
     "#translation-result"
   ];
   const elements = Object.fromEntries(selectors.map((selector) => [selector, createElement()]));
@@ -87,7 +91,8 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     elements,
     state,
     load: () => windowListeners.DOMContentLoaded(),
-    submitTranslation: () => elements["#translation-form"].listeners.submit({ preventDefault() {} })
+    submitTranslation: () => elements["#translation-form"].listeners.submit({ preventDefault() {} }),
+    submitAudio: () => elements["#audio-form"].listeners.submit({ preventDefault() {} })
   };
 }
 
@@ -142,6 +147,59 @@ test("posts text with Basic authentication and displays the translation", async 
   );
   assert.equal(panel.elements["#translation-result"].textContent, "صباح الخير");
   assert.equal(panel.elements["#status"].textContent, "Translation complete.");
+});
+
+test("posts selected audio with Basic authentication and displays its transcript and translation", async () => {
+  const panel = createSidePanel({
+    settings: {
+      apiUrl: "http://localhost:8080/api/translate",
+      username: "api-user",
+      password: "api-password"
+    },
+    fetchResponse: async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return { transcription: "Good morning", translation: "صباح الخير" };
+      }
+    })
+  });
+  await panel.load();
+  panel.elements["#audio-file"].files = [{
+    name: "greeting.wav",
+    type: "audio/wav",
+    size: 5,
+    async arrayBuffer() {
+      return new Uint8Array([72, 101, 108, 108, 111]).buffer;
+    }
+  }];
+
+  await panel.submitAudio();
+
+  assert.equal(panel.state.fetchCalls[0].url, "http://localhost:8080/api/translate/audio");
+  assert.equal(panel.state.fetchCalls[0].options.body, JSON.stringify({ audioBase64: "SGVsbG8=", mimeType: "audio/wav" }));
+  assert.equal(panel.state.fetchCalls[0].options.headers.Authorization, `Basic ${btoa("api-user:api-password")}`);
+  assert.equal(panel.elements["#transcription-result"].textContent, "Good morning");
+  assert.equal(panel.elements["#translation-result"].textContent, "صباح الخير");
+  assert.equal(panel.elements["#status"].textContent, "Audio translation complete.");
+});
+
+test("requires an audio file before making an audio request", async () => {
+  const panel = createSidePanel({
+    settings: {
+      apiUrl: "http://localhost:8080/api/translate",
+      username: "api-user",
+      password: "api-password"
+    },
+    fetchResponse: async () => successfulResponse()
+  });
+  await panel.load();
+
+  await panel.submitAudio();
+
+  assert.equal(panel.state.fetchCalls.length, 0);
+  assert.equal(panel.elements["#status"].textContent, "Choose an audio file to translate.");
+  assert.equal(panel.elements["#status"].classes.error, true);
 });
 
 test("shows a clear authentication error and does not render a translation", async () => {

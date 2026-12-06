@@ -11,6 +11,8 @@ This Manifest V3 extension adds a context-menu action for selected webpage text 
 5. Open the extension side panel, set the API URL (default: `http://localhost:8080/darija-translator-api/api/translate`), enter the API Basic-auth username and password, and save. Approve Chrome's host-access prompt.
 6. Select text on a webpage, right-click, choose **Translate selection to Darija**, and view the result in the side panel.
 
+To translate speech, choose an audio file in the side panel and select **Transcribe and translate**. The extension sends the file to the configured endpoint with `/audio` appended; the side panel shows the detected transcript and the Darija translation. Audio files must use a supported audio format and be no larger than 10 MiB.
+
 The extension never contains the Gemini provider key. The API username and password are entered by the user and kept in the extension's local storage; use a trusted browser profile and a protected backend connection when using the extension beyond local development.
 
 Run the extension logic tests from the repository root with `npm --prefix clients/chrome-extension test`.
