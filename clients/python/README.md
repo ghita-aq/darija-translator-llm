@@ -1,6 +1,6 @@
 # Python client
 
-This standard-library CLI client submits JSON to the secured translation endpoint and prints the returned Darija text. It supports a one-shot `--text` option or an interactive prompt; no third-party packages are required.
+This standard-library CLI client submits text or audio to the secured translation API and prints the returned Darija text. Audio mode also prints the detected transcript. It supports one-shot `--text` and `--audio` options or an interactive text prompt; no third-party packages are required.
 
 ## Configure and run
 
@@ -13,6 +13,6 @@ $env:API_PASSWORD = 'your-api-password'
 python clients/python/app.py
 ```
 
-Enter text at the prompt, or use `python clients/python/app.py --text 'Hello'` for one translation. Type `q` to exit. Remote API URLs must use HTTPS; HTTP is allowed only for loopback development endpoints.
+Enter text at the prompt, use `python clients/python/app.py --text 'Hello'` for one text translation, or use `python clients/python/app.py --audio 'clients\python\speech.wav'` to transcribe and translate an audio file. Audio must be a supported format and 10 MiB or smaller. Type `q` to exit the interactive text prompt. Remote API URLs must use HTTPS; HTTP is allowed only for loopback development endpoints.
 
-Run the client tests from the repository root with `python -m unittest discover -s clients/python/tests -p 'test_*.py'`. The client reports input, configuration, authentication, provider, response-format, and network errors without printing credentials.
+Run the client tests from the repository root with `python -m unittest discover -s clients/python/tests -p 'test_*.py'`. The tests cover text and audio request formats, authentication, empty files, and safe API/network errors. The client reports input, configuration, authentication, provider, response-format, and network errors without printing credentials.

@@ -1,6 +1,8 @@
+import base64
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +10,7 @@ from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import ApiConfig, TranslationError, translate_text
+from app import ApiConfig, TranslationError, transcribe_and_translate_audio, translate_text
 
 
 class FakeResponse:
@@ -84,6 +86,38 @@ class TranslationClientTest(unittest.TestCase):
 
         with self.assertRaisesRegex(TranslationError, "Could not reach the translation API"):
             translate_text("Hello", self.config)
+
+    @patch("app.urlopen")
+    def test_posts_audio_with_basic_auth_and_returns_transcription_and_translation(self, urlopen_mock):
+        urlopen_mock.return_value = FakeResponse(json.dumps({
+            "transcription": "Good morning",
+            "translation": "صباح الخير"
+        }).encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            audio_path = Path(directory) / "greeting.wav"
+            audio_path.write_bytes(b"audio-data")
+
+            result = transcribe_and_translate_audio(audio_path, self.config)
+
+        request = urlopen_mock.call_args.args[0]
+        self.assertEqual("http://localhost:8080/api/translate/audio", request.full_url)
+        self.assertEqual({
+            "audioBase64": base64.b64encode(b"audio-data").decode("ascii"),
+            "mimeType": "audio/wav"
+        }, json.loads(request.data.decode("utf-8")))
+        self.assertEqual("Basic YXBpLXVzZXI6YXBpLXBhc3N3b3Jk", request.get_header("Authorization"))
+        self.assertEqual({"transcription": "Good morning", "translation": "صباح الخير"}, result)
+
+    @patch("app.urlopen")
+    def test_rejects_empty_audio_file_without_request(self, urlopen_mock):
+        with tempfile.TemporaryDirectory() as directory:
+            audio_path = Path(directory) / "empty.wav"
+            audio_path.write_bytes(b"")
+
+            with self.assertRaisesRegex(TranslationError, "audio file must not be empty"):
+                transcribe_and_translate_audio(audio_path, self.config)
+
+        urlopen_mock.assert_not_called()
 
 
 if __name__ == "__main__":
