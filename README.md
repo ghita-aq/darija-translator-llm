@@ -32,6 +32,8 @@ Errors use a flat JSON shape, for example `{"code":"INVALID_INPUT","message":"Th
 
 See [the class diagram](docs/class-diagram.puml), [the deployment diagram](docs/deployment-diagram.puml), and [the demo script](docs/demo-script.md).
 
+For step-by-step local startup instructions for the API and each client, see the [detailed run guide](docs/run-guide.md).
+
 ## Prerequisites
 
 - Java 17 or later and Maven 3.9 or later.
