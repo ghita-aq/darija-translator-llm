@@ -3,18 +3,68 @@ $apiUrl = getenv('API_URL') ?: 'http://localhost:8080/darija-translator-api/api/
 $apiUsername = getenv('API_USERNAME') ?: '';
 $apiPassword = getenv('API_PASSWORD') ?: '';
 $text = '';
+$transcription = null;
 $translation = null;
 $error = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $submittedText = $_POST['text'] ?? '';
     $text = is_string($submittedText) ? $submittedText : '';
+    $audioUpload = $_FILES['audio'] ?? null;
+    $audioSubmitted = is_array($audioUpload) && ($audioUpload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+    $requestUrl = $apiUrl;
+    $requestBody = null;
 
-    if (trim($text) === '') {
-        $error = 'Enter some text to translate.';
-    } elseif ($apiUsername === '' || $apiPassword === '') {
-        $error = 'Configure API_USERNAME and API_PASSWORD in the PHP server environment.';
+    if ($audioSubmitted) {
+        if (($audioUpload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $error = 'The audio file could not be uploaded. Choose a file no larger than 10 MiB.';
+        } elseif ((int) ($audioUpload['size'] ?? 0) < 1) {
+            $error = 'Choose a non-empty audio file.';
+        } elseif ((int) $audioUpload['size'] > 10 * 1024 * 1024) {
+            $error = 'Audio files must be 10 MiB or smaller.';
+        } elseif (!is_uploaded_file($audioUpload['tmp_name'] ?? '')) {
+            $error = 'The uploaded audio file is invalid.';
+        } else {
+            $audioBytes = @file_get_contents($audioUpload['tmp_name']);
+            if ($audioBytes === false) {
+                $error = 'Could not read the uploaded audio file.';
+            } else {
+                $mimeType = strtolower(trim(explode(';', (string) ($audioUpload['type'] ?? ''))[0]));
+                $extension = strtolower(pathinfo((string) ($audioUpload['name'] ?? ''), PATHINFO_EXTENSION));
+                $mimeTypesByExtension = [
+                    'aac' => 'audio/aac', 'aif' => 'audio/aiff', 'aiff' => 'audio/aiff',
+                    'alaw' => 'audio/alaw', 'flac' => 'audio/flac', 'l16' => 'audio/l16',
+                    'm4a' => 'audio/m4a', 'mp3' => 'audio/mp3', 'mp4' => 'audio/mp4',
+                    'mulaw' => 'audio/mulaw', 'ogg' => 'audio/ogg', 'opus' => 'audio/opus',
+                    'wav' => 'audio/wav', 'webm' => 'audio/webm'
+                ];
+                $supportedAudioTypes = [
+                    'audio/aac', 'audio/aiff', 'audio/alaw', 'audio/flac', 'audio/l16', 'audio/m4a',
+                    'audio/mp3', 'audio/mp4', 'audio/mpeg', 'audio/mulaw', 'audio/ogg', 'audio/opus',
+                    'audio/wav', 'audio/webm'
+                ];
+                if (!in_array($mimeType, $supportedAudioTypes, true)) {
+                    $mimeType = $mimeTypesByExtension[$extension] ?? $mimeType;
+                }
+                $requestUrl = rtrim($apiUrl, '/') . '/audio';
+                $requestBody = json_encode([
+                    'audioBase64' => base64_encode($audioBytes),
+                    'mimeType' => $mimeType
+                ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
+        }
+    } elseif (trim($text) === '') {
+        $error = 'Enter text or choose an audio file to translate.';
     } else {
+        $requestBody = json_encode(
+            ['text' => $text],
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        );
+    }
+
+    if ($error === null && ($apiUsername === '' || $apiPassword === '')) {
+        $error = 'Configure API_USERNAME and API_PASSWORD in the PHP server environment.';
+    } elseif ($error === null) {
         $apiParts = parse_url($apiUrl);
         if (!is_array($apiParts)) {
             $apiParts = [];
@@ -29,10 +79,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             || $hasCredentialsInUrl) {
             $error = 'API_URL must use HTTPS outside localhost and must not contain credentials.';
         } else {
-            $requestBody = json_encode(
-                ['text' => $text],
-                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-            );
             $requestContext = stream_context_create([
                 'http' => [
                     'method' => 'POST',
@@ -42,13 +88,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'Authorization: Basic ' . base64_encode($apiUsername . ':' . $apiPassword)
                     ]),
                     'content' => $requestBody,
-                    'timeout' => 50,
+                    'timeout' => 90,
                     'follow_location' => 0,
                     'ignore_errors' => true
                 ]
             ]);
 
-            $responseBody = @file_get_contents($apiUrl, false, $requestContext);
+            $responseBody = @file_get_contents($requestUrl, false, $requestContext);
             $statusCode = 0;
             foreach ($http_response_header ?? [] as $responseHeader) {
                 if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $responseHeader, $matches)) {
@@ -69,9 +115,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif (!is_array($responseData)
                     || !is_string($responseData['translation'] ?? null)
                     || trim($responseData['translation']) === '') {
-                    $error = 'The API returned an invalid translation response.';
+                    $error = $audioSubmitted
+                        ? 'The API returned an invalid audio translation response.'
+                        : 'The API returned an invalid translation response.';
                 } else {
                     $translation = $responseData['translation'];
+                    if ($audioSubmitted) {
+                        if (!is_string($responseData['transcription'] ?? null)
+                            || trim($responseData['transcription']) === '') {
+                            $translation = null;
+                            $error = 'The API returned an invalid audio transcription.';
+                        } else {
+                            $transcription = $responseData['transcription'];
+                        }
+                    }
                 }
             }
         }
@@ -108,8 +165,10 @@ function escapeHtml(string $value): string
     <p>Enter text to translate into Moroccan Arabic (Darija).</p>
     <form method="post">
         <label for="text">Text to translate</label>
-        <textarea id="text" name="text" required><?= escapeHtml($text) ?></textarea>
-        <button type="submit">Translate</button>
+        <textarea id="text" name="text"><?= escapeHtml($text) ?></textarea>
+        <label for="audio">Or choose an audio file (10 MiB maximum)</label>
+        <input id="audio" name="audio" type="file" accept="audio/*">
+        <button type="submit">Transcribe and translate</button>
     </form>
 
     <?php if ($error !== null): ?>
@@ -118,6 +177,10 @@ function escapeHtml(string $value): string
 
     <?php if ($translation !== null): ?>
         <section class="message translation" aria-live="polite">
+            <?php if ($transcription !== null): ?>
+                <h2>Detected text</h2>
+                <p lang="und"><?= escapeHtml($transcription) ?></p>
+            <?php endif; ?>
             <h2>Translation</h2>
             <p lang="ary"><?= escapeHtml($translation) ?></p>
         </section>
