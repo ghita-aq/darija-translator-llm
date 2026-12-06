@@ -10,51 +10,44 @@ $error = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $submittedText = $_POST['text'] ?? '';
     $text = is_string($submittedText) ? $submittedText : '';
-    $audioUpload = $_FILES['audio'] ?? null;
-    $audioSubmitted = is_array($audioUpload) && ($audioUpload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+    $submittedAudio = $_POST['audioBase64'] ?? '';
+    $audioBase64 = is_string($submittedAudio) ? trim($submittedAudio) : '';
+    $submittedMimeType = $_POST['mimeType'] ?? '';
+    $audioSubmitted = $audioBase64 !== '';
     $requestUrl = $apiUrl;
     $requestBody = null;
 
     if ($audioSubmitted) {
-        if (($audioUpload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            $error = 'The audio file could not be uploaded. Choose a file no larger than 10 MiB.';
-        } elseif ((int) ($audioUpload['size'] ?? 0) < 1) {
-            $error = 'Choose a non-empty audio file.';
-        } elseif ((int) $audioUpload['size'] > 10 * 1024 * 1024) {
-            $error = 'Audio files must be 10 MiB or smaller.';
-        } elseif (!is_uploaded_file($audioUpload['tmp_name'] ?? '')) {
-            $error = 'The uploaded audio file is invalid.';
+        if (strlen($audioBase64) > (int) ceil((10 * 1024 * 1024) / 3) * 4) {
+            $error = 'Audio recordings must be 10 MiB or smaller.';
         } else {
-            $audioBytes = @file_get_contents($audioUpload['tmp_name']);
+            $audioBytes = base64_decode($audioBase64, true);
             if ($audioBytes === false) {
-                $error = 'Could not read the uploaded audio file.';
+                $error = 'The microphone recording is invalid.';
+            } elseif ($audioBytes === '') {
+                $error = 'Record some audio before submitting.';
+            } elseif (strlen($audioBytes) > 10 * 1024 * 1024) {
+                $error = 'Audio recordings must be 10 MiB or smaller.';
             } else {
-                $mimeType = strtolower(trim(explode(';', (string) ($audioUpload['type'] ?? ''))[0]));
-                $extension = strtolower(pathinfo((string) ($audioUpload['name'] ?? ''), PATHINFO_EXTENSION));
-                $mimeTypesByExtension = [
-                    'aac' => 'audio/aac', 'aif' => 'audio/aiff', 'aiff' => 'audio/aiff',
-                    'alaw' => 'audio/alaw', 'flac' => 'audio/flac', 'l16' => 'audio/l16',
-                    'm4a' => 'audio/m4a', 'mp3' => 'audio/mp3', 'mp4' => 'audio/mp4',
-                    'mulaw' => 'audio/mulaw', 'ogg' => 'audio/ogg', 'opus' => 'audio/opus',
-                    'wav' => 'audio/wav', 'webm' => 'audio/webm'
-                ];
+                $mimeType = is_string($submittedMimeType)
+                    ? strtolower(trim(explode(';', $submittedMimeType)[0]))
+                    : '';
                 $supportedAudioTypes = [
-                    'audio/aac', 'audio/aiff', 'audio/alaw', 'audio/flac', 'audio/l16', 'audio/m4a',
-                    'audio/mp3', 'audio/mp4', 'audio/mpeg', 'audio/mulaw', 'audio/ogg', 'audio/opus',
-                    'audio/wav', 'audio/webm'
+                    'audio/mp4', 'audio/ogg', 'audio/webm'
                 ];
                 if (!in_array($mimeType, $supportedAudioTypes, true)) {
-                    $mimeType = $mimeTypesByExtension[$extension] ?? $mimeType;
+                    $error = 'The microphone recording uses an unsupported format.';
+                } else {
+                    $requestUrl = rtrim($apiUrl, '/') . '/audio';
+                    $requestBody = json_encode([
+                        'audioBase64' => base64_encode($audioBytes),
+                        'mimeType' => $mimeType
+                    ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
                 }
-                $requestUrl = rtrim($apiUrl, '/') . '/audio';
-                $requestBody = json_encode([
-                    'audioBase64' => base64_encode($audioBytes),
-                    'mimeType' => $mimeType
-                ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             }
         }
     } elseif (trim($text) === '') {
-        $error = 'Enter text or choose an audio file to translate.';
+        $error = 'Enter text to translate or record your voice.';
     } else {
         $requestBody = json_encode(
             ['text' => $text],
@@ -163,12 +156,15 @@ function escapeHtml(string $value): string
 <main>
     <h1>Darija Translator</h1>
     <p>Enter text to translate into Moroccan Arabic (Darija).</p>
-    <form method="post">
+    <form id="translation-form" method="post">
         <label for="text">Text to translate</label>
         <textarea id="text" name="text"><?= escapeHtml($text) ?></textarea>
-        <label for="audio">Or choose an audio file (10 MiB maximum)</label>
-        <input id="audio" name="audio" type="file" accept="audio/*">
-        <button type="submit">Transcribe and translate</button>
+        <label for="record-audio">Voice translation</label>
+        <input id="audio-base64" name="audioBase64" type="hidden">
+        <input id="audio-mime-type" name="mimeType" type="hidden">
+        <button id="record-audio" type="button">Record voice</button>
+        <p id="recording-status" role="status" aria-live="polite"></p>
+        <button type="submit">Translate text</button>
     </form>
 
     <?php if ($error !== null): ?>
@@ -186,5 +182,94 @@ function escapeHtml(string $value): string
         </section>
     <?php endif; ?>
 </main>
+<script>
+const form = document.querySelector("#translation-form");
+const recordButton = document.querySelector("#record-audio");
+const recordingStatus = document.querySelector("#recording-status");
+const audioBase64Input = document.querySelector("#audio-base64");
+const audioMimeTypeInput = document.querySelector("#audio-mime-type");
+let microphoneStream = null;
+let recorder = null;
+let recordingChunks = [];
+
+recordButton.addEventListener("click", async () => {
+    if (recorder?.state === "recording") {
+        recordButton.disabled = true;
+        recordButton.textContent = "Sending recording…";
+        recorder.stop();
+        return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setRecordingStatus("This browser does not support microphone recording.", true);
+        return;
+    }
+
+    try {
+        microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const supportedType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+            .find((type) => MediaRecorder.isTypeSupported?.(type));
+        recorder = supportedType
+            ? new MediaRecorder(microphoneStream, { mimeType: supportedType })
+            : new MediaRecorder(microphoneStream);
+        recordingChunks = [];
+        recorder.addEventListener("dataavailable", (event) => {
+            if (event.data.size > 0) recordingChunks.push(event.data);
+        });
+        recorder.addEventListener("stop", async () => {
+            microphoneStream?.getTracks().forEach((track) => track.stop());
+            microphoneStream = null;
+            const recording = new Blob(recordingChunks, { type: recorder.mimeType });
+            const mimeType = recording.type.split(";")[0].trim().toLowerCase();
+            if (!recording.size || recording.size > 10 * 1024 * 1024) {
+                setRecordingStatus("Record non-empty audio that is 10 MiB or smaller.", true);
+                resetRecordButton();
+                return;
+            }
+            if (!["audio/mp4", "audio/ogg", "audio/webm"].includes(mimeType)) {
+                setRecordingStatus("This browser produced an unsupported recording format.", true);
+                resetRecordButton();
+                return;
+            }
+
+            try {
+                const bytes = new Uint8Array(await recording.arrayBuffer());
+                let binary = "";
+                for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+                    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+                }
+                audioBase64Input.value = btoa(binary);
+                audioMimeTypeInput.value = mimeType;
+                form.requestSubmit();
+            } catch {
+                setRecordingStatus("Could not prepare the microphone recording.", true);
+                resetRecordButton();
+            }
+        });
+        recorder.start();
+        audioBase64Input.value = "";
+        audioMimeTypeInput.value = "";
+        recordButton.textContent = "Stop recording and send";
+        setRecordingStatus("Recording from your microphone… Click again to stop and send.");
+    } catch (error) {
+        microphoneStream?.getTracks().forEach((track) => track.stop());
+        microphoneStream = null;
+        resetRecordButton();
+        setRecordingStatus(error.name === "NotAllowedError"
+            ? "Microphone permission was denied. Allow microphone access and try again."
+            : "Could not start microphone recording.", true);
+    }
+});
+
+function setRecordingStatus(message, isError = false) {
+    recordingStatus.textContent = message;
+    recordingStatus.classList.toggle("error", isError);
+}
+
+function resetRecordButton() {
+    recordButton.disabled = false;
+    recordButton.textContent = "Record voice";
+    recorder = null;
+}
+</script>
 </body>
 </html>
