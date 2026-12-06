@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { fromByteArray } from "base64-js";
-import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -19,38 +19,18 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL
   || "http://10.0.2.2:8080/darija-translator-api/api/translate";
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
-const SUPPORTED_AUDIO_TYPES = new Set([
-  "audio/aac", "audio/aiff", "audio/alaw", "audio/flac", "audio/l16", "audio/m4a",
-  "audio/mp3", "audio/mp4", "audio/mpeg", "audio/mulaw", "audio/ogg", "audio/opus",
-  "audio/wav", "audio/webm"
-]);
-const AUDIO_MIME_TYPES_BY_EXTENSION = {
-  aac: "audio/aac",
-  aif: "audio/aiff",
-  aiff: "audio/aiff",
-  alaw: "audio/alaw",
-  flac: "audio/flac",
-  l16: "audio/l16",
-  m4a: "audio/m4a",
-  mp3: "audio/mp3",
-  mp4: "audio/mp4",
-  mulaw: "audio/mulaw",
-  ogg: "audio/ogg",
-  opus: "audio/opus",
-  wav: "audio/wav",
-  webm: "audio/webm"
-};
 
 export default function App() {
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [text, setText] = useState("");
-  const [audioFile, setAudioFile] = useState(null);
   const [transcription, setTranscription] = useState("");
   const [translation, setTranslation] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [recording, setRecording] = useState(false);
 
   async function translate() {
     if (!text.trim()) {
@@ -94,52 +74,60 @@ export default function App() {
     }
   }
 
-  async function pickAudio() {
+  async function startRecording() {
     setError("");
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ["audio/*"],
-        copyToCacheDirectory: true
-      });
-      if (result.canceled) {
-        return;
+      if (!username || !password) {
+        throw new Error("Enter your API Basic-auth username and password.");
       }
-
-      const asset = result.assets?.[0];
-      if (!asset?.uri || !asset.name) {
-        throw new Error("Could not read the selected audio file.");
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        throw new Error("Microphone permission was denied. Allow microphone access and try again.");
       }
-      if (typeof asset.size === "number" && (asset.size === 0 || asset.size > MAX_AUDIO_BYTES)) {
-        throw new Error("Choose a non-empty audio file that is 10 MiB or smaller.");
-      }
-
-      const mimeType = getAudioMimeType(asset);
-      if (!SUPPORTED_AUDIO_TYPES.has(mimeType)) {
-        throw new Error("Choose a supported audio format (WAV, MP3, AAC, M4A, OGG, OPUS, FLAC, or WEBM).");
-      }
-
-      setAudioFile({ ...asset, mimeType });
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setRecording(true);
       setTranscription("");
       setTranslation("");
-    } catch (pickerError) {
-      setError(pickerError.message || "Could not choose an audio file.");
+    } catch (recordingError) {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      setError(recordingError.message || "Could not start microphone recording.");
     }
   }
 
-  async function translateAudio() {
-    if (!audioFile) {
-      setError("Choose an audio file to translate.");
-      setTranscription("");
-      setTranslation("");
-      return;
-    }
-    if (!username || !password) {
-      setError("Enter your API Basic-auth username and password.");
-      setTranscription("");
-      setTranslation("");
-      return;
-    }
+  async function stopRecordingAndTranslate() {
+    let recordingUri = null;
+    try {
+      await audioRecorder.stop();
+      setRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      recordingUri = audioRecorder.uri;
+      if (!recordingUri) {
+        throw new Error("No microphone recording was created.");
+      }
+      const audioBase64 = await FileSystem.readAsStringAsync(recordingUri, {
+        encoding: FileSystem.EncodingType.Base64
+      });
+      await FileSystem.deleteAsync(recordingUri, { idempotent: true });
+      recordingUri = null;
+      if (!audioBase64 || audioBase64.length > Math.ceil(MAX_AUDIO_BYTES / 3) * 4) {
+        throw new Error("Record non-empty audio that is 10 MiB or smaller.");
+      }
 
+      await translateAudio(audioBase64);
+    } catch (recordingError) {
+      setError(recordingError.message || "Could not read the microphone recording.");
+    } finally {
+      if (recordingUri) {
+        await FileSystem.deleteAsync(recordingUri, { idempotent: true }).catch(() => {});
+      }
+      setRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    }
+  }
+
+  async function translateAudio(audioBase64) {
     setLoading(true);
     setError("");
     setTranscription("");
@@ -147,13 +135,6 @@ export default function App() {
     try {
       const endpoint = new URL(validateApiUrl(apiUrl));
       endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/audio`;
-      const audioBase64 = await FileSystem.readAsStringAsync(audioFile.uri, {
-        encoding: FileSystem.EncodingType.Base64
-      });
-      if (!audioBase64 || audioBase64.length > Math.ceil(MAX_AUDIO_BYTES / 3) * 4) {
-        throw new Error("Choose a non-empty audio file that is 10 MiB or smaller.");
-      }
-
       const response = await fetch(endpoint.toString(), {
         method: "POST",
         headers: {
@@ -161,7 +142,7 @@ export default function App() {
           "Authorization": `Basic ${encodeBasicCredentials(username, password)}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ audioBase64, mimeType: audioFile.mimeType })
+        body: JSON.stringify({ audioBase64, mimeType: "audio/mp4" })
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -245,9 +226,9 @@ export default function App() {
               />
               <Pressable
                 accessibilityRole="button"
-                disabled={loading}
+                disabled={loading || recording}
                 onPress={translate}
-                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
+                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, (loading || recording) && styles.buttonDisabled]}
               >
                 {loading ? (
                   <ActivityIndicator color="#ffffff" />
@@ -262,24 +243,15 @@ export default function App() {
               <Pressable
                 accessibilityRole="button"
                 disabled={loading}
-                onPress={pickAudio}
-                style={({ pressed }) => [styles.button, styles.secondaryButton, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
+                onPress={recording ? stopRecordingAndTranslate : startRecording}
+                style={({ pressed }) => [styles.button, recording && styles.recordingButton, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
               >
-                <Text style={styles.buttonText}>Choose audio file</Text>
+                <Text style={styles.buttonText}>{recording ? "Stop recording and translate" : "Record voice"}</Text>
               </Pressable>
-              {audioFile ? <Text style={styles.selectedAudio}>Selected: {audioFile.name}</Text> : null}
-              <Pressable
-                accessibilityRole="button"
-                disabled={loading}
-                onPress={translateAudio}
-                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.buttonText}>Transcribe and translate</Text>
-                )}
-              </Pressable>
+              <Text style={styles.audioHint}>
+                {recording ? "Recording from your microphone…" : "Tap to start recording; tap again to stop and send."}
+              </Text>
+              {loading ? <ActivityIndicator color="#2456a6" /> : null}
             </View>
 
             {error ? (
@@ -309,15 +281,6 @@ export default function App() {
       </SafeAreaView>
     </SafeAreaProvider>
   );
-}
-
-function getAudioMimeType(asset) {
-  const declaredType = asset.mimeType?.split(";")[0].trim().toLowerCase();
-  if (declaredType && SUPPORTED_AUDIO_TYPES.has(declaredType)) {
-    return declaredType;
-  }
-  const extension = asset.name.split(".").pop().toLowerCase();
-  return AUDIO_MIME_TYPES_BY_EXTENSION[extension] || declaredType || "";
 }
 
 function validateApiUrl(value) {
@@ -444,6 +407,14 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     backgroundColor: "#47617f"
+  },
+  recordingButton: {
+    backgroundColor: "#a4262c"
+  },
+  audioHint: {
+    marginTop: 10,
+    color: "#526079",
+    fontSize: 13
   },
   selectedAudio: {
     color: "#526173",

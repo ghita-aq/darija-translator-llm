@@ -16,6 +16,14 @@
           "NSAllowsLocalNetworking": true
         }
       }
-    }
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Darija Translator to access your microphone to transcribe and translate your speech."
+        }
+      ]
+    ]
   }
 }
