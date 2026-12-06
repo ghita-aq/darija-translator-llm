@@ -1,11 +1,11 @@
 import argparse
 import base64
+import io
 import json
-import mimetypes
 import os
 import sys
+import wave
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -17,22 +17,6 @@ SUPPORTED_AUDIO_TYPES = {
     "audio/aac", "audio/aiff", "audio/alaw", "audio/flac", "audio/l16", "audio/m4a",
     "audio/mp3", "audio/mp4", "audio/mpeg", "audio/mulaw", "audio/ogg", "audio/opus",
     "audio/wav", "audio/webm"
-}
-MIME_TYPES_BY_EXTENSION = {
-    ".aac": "audio/aac",
-    ".aif": "audio/aiff",
-    ".aiff": "audio/aiff",
-    ".alaw": "audio/alaw",
-    ".flac": "audio/flac",
-    ".l16": "audio/l16",
-    ".m4a": "audio/m4a",
-    ".mp3": "audio/mp3",
-    ".mp4": "audio/mp4",
-    ".mulaw": "audio/mulaw",
-    ".ogg": "audio/ogg",
-    ".opus": "audio/opus",
-    ".wav": "audio/wav",
-    ".webm": "audio/webm"
 }
 
 
@@ -118,26 +102,68 @@ def translate_text(text, config):
     return translation.strip()
 
 
-def transcribe_and_translate_audio(audio_path, config):
-    config.validate()
-    path = Path(audio_path)
+def record_microphone_audio(input_fn=None, audio_module=None):
+    if input_fn is None:
+        input_fn = input
+    if audio_module is None:
+        try:
+            import sounddevice as audio_module
+        except ImportError as error:
+            raise TranslationError("Install microphone support with 'pip install -r clients/python/requirements.txt'.") from error
+
+    input_fn("Press Enter when ready to record from your microphone...")
+    audio_frames = []
+    recorded_bytes = 0
+    max_pcm_bytes = MAX_AUDIO_BYTES - 44
+
+    def capture_audio(indata, frame_count, time_info, status):
+        nonlocal recorded_bytes
+        audio_data = indata.tobytes()
+        remaining_bytes = max_pcm_bytes - recorded_bytes
+        if remaining_bytes <= 0:
+            raise audio_module.CallbackStop
+        if len(audio_data) > remaining_bytes:
+            audio_data = audio_data[:remaining_bytes - remaining_bytes % 2]
+            audio_frames.append(audio_data)
+            recorded_bytes += len(audio_data)
+            raise audio_module.CallbackStop
+        audio_frames.append(audio_data)
+        recorded_bytes += len(audio_data)
+
     try:
-        audio_size = path.stat().st_size
-        if audio_size == 0:
-            raise TranslationError("The audio file must not be empty.")
-        if audio_size > MAX_AUDIO_BYTES:
-            raise TranslationError("Audio files must be 10 MiB or smaller.")
-        audio = path.read_bytes()
+        with audio_module.InputStream(
+            samplerate=16000,
+            channels=1,
+            dtype="int16",
+            callback=capture_audio
+        ):
+            input_fn("Recording. Press Enter again to stop and send your voice...")
     except TranslationError:
         raise
-    except OSError as error:
-        raise TranslationError("Could not read the audio file.") from error
+    except Exception as error:
+        raise TranslationError("Could not access the microphone. Check its connection and permission.") from error
 
-    mime_type = MIME_TYPES_BY_EXTENSION.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0]
-    if mime_type == "audio/x-wav":
-        mime_type = "audio/wav"
+    if not audio_frames:
+        raise TranslationError("No audio was captured from the microphone.")
+
+    audio_buffer = io.BytesIO()
+    with wave.open(audio_buffer, "wb") as audio_wave:
+        audio_wave.setnchannels(1)
+        audio_wave.setsampwidth(2)
+        audio_wave.setframerate(16000)
+        audio_wave.writeframes(b"".join(audio_frames))
+    return audio_buffer.getvalue()
+
+
+def transcribe_and_translate_audio(audio, mime_type, config):
+    config.validate()
+    if not audio:
+        raise TranslationError("The microphone recording must not be empty.")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise TranslationError("Audio recordings must be 10 MiB or smaller.")
+    mime_type = mime_type.split(";")[0].strip().lower()
     if mime_type not in SUPPORTED_AUDIO_TYPES:
-        raise TranslationError("Choose a supported audio file format.")
+        raise TranslationError("The microphone recording uses an unsupported format.")
 
     credentials = base64.b64encode(f"{config.username}:{config.password}".encode("utf-8")).decode("ascii")
     request = Request(
@@ -208,7 +234,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Translate text to Moroccan Arabic (Darija).")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--text", help="translate one text and exit; omit to use interactive mode")
-    input_group.add_argument("--audio", metavar="PATH", help="transcribe and translate one audio file")
+    input_group.add_argument("--record", action="store_true", help="record from the microphone and translate")
     arguments = parser.parse_args(argv)
     config = ApiConfig.from_environment()
 
@@ -226,16 +252,17 @@ def main(argv=None):
             print(f"Error: {error}", file=sys.stderr)
             return 1
 
-    if arguments.audio is not None:
+    if arguments.record:
         try:
-            result = transcribe_and_translate_audio(arguments.audio, config)
+            audio = record_microphone_audio()
+            result = transcribe_and_translate_audio(audio, "audio/wav", config)
             print(f"Detected text: {result['transcription']}\nDarija: {result['translation']}")
             return 0
         except TranslationError as error:
             print(f"Error: {error}", file=sys.stderr)
             return 1
 
-    print("Enter text to translate, or type 'q' to quit.")
+    print("Enter text to translate, type 'r' to record from your microphone, or 'q' to quit.")
     while True:
         try:
             text = input("> ")
@@ -243,6 +270,13 @@ def main(argv=None):
             return 0
         if text.strip().lower() in {"q", "quit", "exit"}:
             return 0
+        if text.strip().lower() == "r":
+            try:
+                result = transcribe_and_translate_audio(record_microphone_audio(), "audio/wav", config)
+                print(f"Detected text: {result['transcription']}\nDarija: {result['translation']}")
+            except TranslationError as error:
+                print(f"Error: {error}", file=sys.stderr)
+            continue
         try:
             print(translate_text(text, config))
         except TranslationError as error:

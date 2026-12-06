@@ -2,15 +2,15 @@ import base64
 import io
 import json
 import sys
-import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import ApiConfig, TranslationError, transcribe_and_translate_audio, translate_text
+from app import ApiConfig, TranslationError, record_microphone_audio, transcribe_and_translate_audio, translate_text
 
 
 class FakeResponse:
@@ -93,11 +93,7 @@ class TranslationClientTest(unittest.TestCase):
             "transcription": "Good morning",
             "translation": "صباح الخير"
         }).encode("utf-8"))
-        with tempfile.TemporaryDirectory() as directory:
-            audio_path = Path(directory) / "greeting.wav"
-            audio_path.write_bytes(b"audio-data")
-
-            result = transcribe_and_translate_audio(audio_path, self.config)
+        result = transcribe_and_translate_audio(b"audio-data", "audio/wav", self.config)
 
         request = urlopen_mock.call_args.args[0]
         self.assertEqual("http://localhost:8080/api/translate/audio", request.full_url)
@@ -109,15 +105,44 @@ class TranslationClientTest(unittest.TestCase):
         self.assertEqual({"transcription": "Good morning", "translation": "صباح الخير"}, result)
 
     @patch("app.urlopen")
-    def test_rejects_empty_audio_file_without_request(self, urlopen_mock):
-        with tempfile.TemporaryDirectory() as directory:
-            audio_path = Path(directory) / "empty.wav"
-            audio_path.write_bytes(b"")
-
-            with self.assertRaisesRegex(TranslationError, "audio file must not be empty"):
-                transcribe_and_translate_audio(audio_path, self.config)
+    def test_rejects_empty_recording_without_request(self, urlopen_mock):
+        with self.assertRaisesRegex(TranslationError, "recording must not be empty"):
+            transcribe_and_translate_audio(b"", "audio/wav", self.config)
 
         urlopen_mock.assert_not_called()
+
+    def test_records_microphone_input_as_wav_without_creating_a_file(self):
+        class FakeAudioData:
+            def tobytes(self):
+                return b"\x01\x00" * 4
+
+        class FakeInputStream:
+            def __init__(self, callback):
+                self.callback = callback
+
+            def __enter__(self):
+                self.callback(FakeAudioData(), 4, None, None)
+                return self
+
+            def __exit__(self, exception_type, exception, traceback):
+                return False
+
+        class FakeAudioModule:
+            CallbackStop = RuntimeError
+
+            @staticmethod
+            def InputStream(**options):
+                return FakeInputStream(options["callback"])
+
+        prompts = []
+        audio = record_microphone_audio(input_fn=prompts.append, audio_module=FakeAudioModule)
+
+        with wave.open(io.BytesIO(audio), "rb") as recorded_wave:
+            self.assertEqual(1, recorded_wave.getnchannels())
+            self.assertEqual(2, recorded_wave.getsampwidth())
+            self.assertEqual(16000, recorded_wave.getframerate())
+            self.assertEqual(4, recorded_wave.getnframes())
+        self.assertEqual(2, len(prompts))
 
 
 if __name__ == "__main__":
