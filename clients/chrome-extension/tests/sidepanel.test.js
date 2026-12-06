@@ -5,8 +5,14 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const sidepanelSource = fs.readFileSync(path.join(__dirname, "..", "sidepanel.js"), "utf8");
+const sidepanelHtml = fs.readFileSync(path.join(__dirname, "..", "sidepanel.html"), "utf8");
 
-function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse } = {}) {
+test("audio control records from the microphone instead of requiring an uploaded file", () => {
+  assert.match(sidepanelHtml, /id="audio-button"[^>]*>Record voice/);
+  assert.doesNotMatch(sidepanelHtml, /type="file"/);
+});
+
+function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse, microphoneError = null } = {}) {
   const selectors = [
     "#settings-form",
     "#translation-form",
@@ -14,8 +20,6 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     "#api-username",
     "#api-password",
     "#source-text",
-    "#audio-form",
-    "#audio-file",
     "#audio-button",
     "#translate-button",
     "#status",
@@ -29,6 +33,7 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     messageListener: null,
     removedSelections: [],
     permissionRequests: [],
+    microphoneRequests: [],
     settings
   };
   const chrome = {
@@ -65,6 +70,38 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
       }
     }
   };
+  const mediaStream = {
+    getTracks() {
+      return [{ stop() { state.microphoneStopped = true; } }];
+    }
+  };
+  class MockMediaRecorder {
+    constructor(stream, options = {}) {
+      this.stream = stream;
+      this.mimeType = options.mimeType || "audio/webm;codecs=opus";
+      this.state = "inactive";
+      this.listeners = {};
+      state.mediaRecorder = this;
+    }
+
+    static isTypeSupported(mimeType) {
+      return mimeType === "audio/webm;codecs=opus";
+    }
+
+    addEventListener(name, listener) {
+      this.listeners[name] = listener;
+    }
+
+    start() {
+      this.state = "recording";
+    }
+
+    stop() {
+      this.state = "inactive";
+      this.listeners.dataavailable({ data: new Blob(["voice"], { type: this.mimeType }) });
+      state.stopPromise = this.listeners.stop();
+    }
+  }
 
   vm.runInNewContext(sidepanelSource, {
     document: {
@@ -81,6 +118,17 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     URL,
     TextEncoder,
     btoa,
+    Blob,
+    MediaRecorder: MockMediaRecorder,
+    navigator: {
+      mediaDevices: {
+        async getUserMedia(options) {
+          state.microphoneRequests.push(options);
+          if (microphoneError) throw microphoneError;
+          return mediaStream;
+        }
+      }
+    },
     fetch: async (url, options) => {
       state.fetchCalls.push({ url, options });
       return fetchResponse();
@@ -92,7 +140,11 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     state,
     load: () => windowListeners.DOMContentLoaded(),
     submitTranslation: () => elements["#translation-form"].listeners.submit({ preventDefault() {} }),
-    submitAudio: () => elements["#audio-form"].listeners.submit({ preventDefault() {} })
+    startRecording: () => elements["#audio-button"].listeners.click(),
+    async stopRecording() {
+      await elements["#audio-button"].listeners.click();
+      await state.stopPromise;
+    }
   };
 }
 
@@ -149,7 +201,7 @@ test("posts text with Basic authentication and displays the translation", async 
   assert.equal(panel.elements["#status"].textContent, "Translation complete.");
 });
 
-test("posts selected audio with Basic authentication and displays its transcript and translation", async () => {
+test("records microphone audio and posts it with Basic authentication", async () => {
   const panel = createSidePanel({
     settings: {
       apiUrl: "http://localhost:8080/api/translate",
@@ -165,40 +217,39 @@ test("posts selected audio with Basic authentication and displays its transcript
     })
   });
   await panel.load();
-  panel.elements["#audio-file"].files = [{
-    name: "greeting.wav",
-    type: "audio/wav",
-    size: 5,
-    async arrayBuffer() {
-      return new Uint8Array([72, 101, 108, 108, 111]).buffer;
-    }
-  }];
-
-  await panel.submitAudio();
+  await panel.startRecording();
+  assert.equal(panel.state.microphoneRequests.length, 1);
+  assert.equal(panel.state.microphoneRequests[0].audio, true);
+  assert.equal(panel.elements["#audio-button"].textContent, "Stop recording & translate");
+  await panel.stopRecording();
 
   assert.equal(panel.state.fetchCalls[0].url, "http://localhost:8080/api/translate/audio");
-  assert.equal(panel.state.fetchCalls[0].options.body, JSON.stringify({ audioBase64: "SGVsbG8=", mimeType: "audio/wav" }));
+  assert.equal(panel.state.fetchCalls[0].options.body, JSON.stringify({ audioBase64: "dm9pY2U=", mimeType: "audio/webm" }));
   assert.equal(panel.state.fetchCalls[0].options.headers.Authorization, `Basic ${btoa("api-user:api-password")}`);
+  assert.equal(panel.state.microphoneStopped, true);
   assert.equal(panel.elements["#transcription-result"].textContent, "Good morning");
   assert.equal(panel.elements["#translation-result"].textContent, "صباح الخير");
   assert.equal(panel.elements["#status"].textContent, "Audio translation complete.");
 });
 
-test("requires an audio file before making an audio request", async () => {
+test("reports microphone permission failures without making an audio request", async () => {
+  const microphoneError = new Error("Permission denied");
+  microphoneError.name = "NotAllowedError";
   const panel = createSidePanel({
     settings: {
       apiUrl: "http://localhost:8080/api/translate",
       username: "api-user",
       password: "api-password"
     },
-    fetchResponse: async () => successfulResponse()
+    fetchResponse: async () => successfulResponse(),
+    microphoneError
   });
   await panel.load();
 
-  await panel.submitAudio();
+  await panel.startRecording();
 
   assert.equal(panel.state.fetchCalls.length, 0);
-  assert.equal(panel.elements["#status"].textContent, "Choose an audio file to translate.");
+  assert.equal(panel.elements["#status"].textContent, "Microphone permission was denied. Allow microphone access and try again.");
   assert.equal(panel.elements["#status"].classes.error, true);
 });
 

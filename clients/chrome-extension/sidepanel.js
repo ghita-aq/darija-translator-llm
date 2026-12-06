@@ -4,8 +4,6 @@ const apiUrlInput = document.querySelector("#api-url");
 const usernameInput = document.querySelector("#api-username");
 const passwordInput = document.querySelector("#api-password");
 const sourceText = document.querySelector("#source-text");
-const audioForm = document.querySelector("#audio-form");
-const audioFileInput = document.querySelector("#audio-file");
 const audioButton = document.querySelector("#audio-button");
 const translateButton = document.querySelector("#translate-button");
 const statusMessage = document.querySelector("#status");
@@ -13,28 +11,13 @@ const transcriptionResult = document.querySelector("#transcription-result");
 const translationResult = document.querySelector("#translation-result");
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const SUPPORTED_AUDIO_TYPES = new Set([
-  "audio/aac", "audio/aiff", "audio/alaw", "audio/flac", "audio/l16", "audio/m4a",
-  "audio/mp3", "audio/mp4", "audio/mpeg", "audio/mulaw", "audio/ogg", "audio/opus",
-  "audio/wav", "audio/webm"
+  "audio/mp4", "audio/ogg", "audio/webm"
 ]);
-const AUDIO_MIME_TYPES_BY_EXTENSION = {
-  aac: "audio/aac",
-  aiff: "audio/aiff",
-  alaw: "audio/alaw",
-  flac: "audio/flac",
-  l16: "audio/l16",
-  m4a: "audio/m4a",
-  mp3: "audio/mp3",
-  mp4: "audio/mp4",
-  mpga: "audio/mpga",
-  mulaw: "audio/mulaw",
-  ogg: "audio/ogg",
-  opus: "audio/opus",
-  wav: "audio/wav",
-  webm: "audio/webm"
-};
 
 let lastSelectionId = null;
+let audioStream = null;
+let mediaRecorder = null;
+let recordedChunks = [];
 
 settingsForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -46,9 +29,14 @@ translationForm.addEventListener("submit", async (event) => {
   await translateText();
 });
 
-audioForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  await translateAudio();
+audioButton.addEventListener("click", async () => {
+  if (mediaRecorder?.state === "recording") {
+    audioButton.disabled = true;
+    audioButton.textContent = "Processing recording…";
+    mediaRecorder.stop();
+    return;
+  }
+  await startAudioRecording();
 });
 
 chrome.runtime.onMessage.addListener((message) => {
@@ -141,35 +129,71 @@ async function translateText() {
   }
 }
 
-async function translateAudio() {
-  const file = audioFileInput.files?.[0];
-  if (!file) {
-    setStatus("Choose an audio file to translate.", true);
+async function startAudioRecording() {
+  const settings = await chrome.storage.local.get(["apiUrl", "username", "password"]);
+  if (!settings.apiUrl || !settings.username || !settings.password) {
+    setStatus("Enter your API endpoint and Basic-auth credentials, then save settings.", true);
     return;
   }
-  if (!file.size || file.size > MAX_AUDIO_BYTES) {
-    setStatus("Choose a non-empty audio file that is 10 MiB or smaller.", true);
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    setStatus("This browser does not support microphone recording.", true);
     return;
   }
 
-  const mimeType = getAudioMimeType(file);
+  try {
+    audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = recordingMimeType();
+    mediaRecorder = mimeType ? new MediaRecorder(audioStream, { mimeType }) : new MediaRecorder(audioStream);
+    recordedChunks = [];
+    mediaRecorder.addEventListener("dataavailable", (event) => {
+      if (event.data.size > 0) recordedChunks.push(event.data);
+    });
+    mediaRecorder.addEventListener("stop", async () => {
+      stopMicrophoneStream();
+      const recording = new Blob(recordedChunks, { type: mediaRecorder.mimeType });
+      await translateAudio(recording);
+    });
+    mediaRecorder.start();
+    transcriptionResult.textContent = "";
+    translationResult.textContent = "";
+    audioButton.textContent = "Stop recording & translate";
+    setStatus("Recording from your microphone…");
+  } catch (error) {
+    stopMicrophoneStream();
+    mediaRecorder = null;
+    audioButton.disabled = false;
+    audioButton.textContent = "Record voice";
+    setStatus(error.name === "NotAllowedError"
+      ? "Microphone permission was denied. Allow microphone access and try again."
+      : error.message || "Could not start microphone recording.", true);
+  }
+}
+
+async function translateAudio(recording) {
+  const mimeType = recording.type.split(";")[0].trim().toLowerCase();
+  if (!recording.size || recording.size > MAX_AUDIO_BYTES) {
+    setStatus("Record non-empty audio that is 10 MiB or smaller.", true);
+    resetAudioButton();
+    return;
+  }
   if (!SUPPORTED_AUDIO_TYPES.has(mimeType)) {
-    setStatus("Choose a supported audio format (WAV, MP3, AAC, M4A, OGG, OPUS, FLAC, or WEBM).", true);
+    setStatus("This browser produced an unsupported recording format.", true);
+    resetAudioButton();
     return;
   }
 
   const settings = await chrome.storage.local.get(["apiUrl", "username", "password"]);
   if (!settings.apiUrl || !settings.username || !settings.password) {
     setStatus("Enter your API endpoint and Basic-auth credentials, then save settings.", true);
+    resetAudioButton();
     return;
   }
 
-  audioButton.disabled = true;
   transcriptionResult.textContent = "";
   translationResult.textContent = "";
-  setStatus("Transcribing and translating audio…");
+  setStatus("Transcribing and translating your recording…");
   try {
-    const audioBase64 = await fileToBase64(file);
+    const audioBase64 = await blobToBase64(recording);
     const response = await fetch(audioEndpoint(settings.apiUrl), {
       method: "POST",
       headers: {
@@ -193,27 +217,35 @@ async function translateAudio() {
   } catch (error) {
     setStatus(error.message || "Could not reach the translation API.", true);
   } finally {
-    audioButton.disabled = false;
+    resetAudioButton();
   }
 }
 
-function getAudioMimeType(file) {
-  const declaredType = file.type.split(";")[0].trim().toLowerCase();
-  if (SUPPORTED_AUDIO_TYPES.has(declaredType)) {
-    return declaredType;
-  }
-  const extension = file.name.split(".").pop().toLowerCase();
-  return AUDIO_MIME_TYPES_BY_EXTENSION[extension] || declaredType;
+function recordingMimeType() {
+  if (typeof MediaRecorder.isTypeSupported !== "function") return "";
+  return ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+    .find((mimeType) => MediaRecorder.isTypeSupported(mimeType)) || "";
 }
 
-async function fileToBase64(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = "";
   const chunkSize = 0x8000;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
   }
   return btoa(binary);
+}
+
+function stopMicrophoneStream() {
+  audioStream?.getTracks().forEach((track) => track.stop());
+  audioStream = null;
+}
+
+function resetAudioButton() {
+  audioButton.disabled = false;
+  audioButton.textContent = "Record voice";
+  mediaRecorder = null;
 }
 
 function audioEndpoint(apiUrl) {
