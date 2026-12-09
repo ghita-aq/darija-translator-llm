@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const backgroundSource = fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8");
+const backgroundSource = fs.readFileSync(path.join(__dirname, "..", "js", "background.js"), "utf8");
 
 function createBackground() {
   const state = {

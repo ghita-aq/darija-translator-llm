@@ -8,6 +8,7 @@ clients/python/.venv/
 clients/php/.env
 clients/mobile/.env
 .DS_Store
-docs/
+docs/*
+!docs/project-walkthrough.md
 /project_2_requirements_LLM-powered_RESTful_Web_Service.pdf
 /.junie/

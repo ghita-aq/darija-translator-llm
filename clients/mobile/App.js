@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { fromByteArray } from "base64-js";
 import * as FileSystem from "expo-file-system/legacy";
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioRecorder } from "expo-audio";
+import * as Speech from "expo-speech";
+import { Ionicons } from "@expo/vector-icons";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -9,29 +11,55 @@ import {
   Pressable,
   ScrollView,
   StatusBar,
-  StyleSheet,
   Text,
   TextInput,
   View
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import styles from "./styles/AppStyles";
 
 const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL
   || "http://10.0.2.2:8080/darija-translator-api/api/translate";
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
 export default function App() {
+  // Keep the screen state here; reusable visual rules live in styles/AppStyles.js.
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const speechPlayer = useAudioPlayer(null);
+  const speechRequestId = useRef(0);
+  const speechFileUri = useRef(null);
   const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [text, setText] = useState("");
-  const [transcription, setTranscription] = useState("");
   const [translation, setTranslation] = useState("");
   const [error, setError] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
 
+  useEffect(() => {
+    const subscription = speechPlayer.addListener("playbackStatusUpdate", (status) => {
+      if (status.didJustFinish) {
+        setSpeaking(false);
+        setStatusMessage("Translation complete.");
+      }
+      if (status.error) {
+        setSpeaking(false);
+        setStatusMessage("Could not play generated Darija audio. Try again or use the device voice.");
+      }
+    });
+    return () => {
+      subscription.remove();
+      Speech.stop();
+      if (speechFileUri.current) {
+        FileSystem.deleteAsync(speechFileUri.current, { idempotent: true }).catch(() => {});
+      }
+    };
+  }, [speechPlayer]);
+
+  // Text translation is intentionally separate from transcription so the user can edit the transcript first.
   async function translate() {
     if (!text.trim()) {
       setError("Enter some text to translate.");
@@ -46,7 +74,7 @@ export default function App() {
 
     setLoading(true);
     setError("");
-    setTranscription("");
+    setStatusMessage("Translating…");
     setTranslation("");
     try {
       const endpoint = validateApiUrl(apiUrl);
@@ -67,8 +95,10 @@ export default function App() {
         throw new Error("The API returned an empty translation.");
       }
       setTranslation(body.translation.trim());
+      setStatusMessage("Translation complete.");
     } catch (requestError) {
       setError(requestError.message || "Could not reach the translation API.");
+      setStatusMessage("");
     } finally {
       setLoading(false);
     }
@@ -76,6 +106,7 @@ export default function App() {
 
   async function startRecording() {
     setError("");
+    setStatusMessage("");
     try {
       if (!username || !password) {
         throw new Error("Enter your API Basic-auth username and password.");
@@ -88,19 +119,21 @@ export default function App() {
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
       setRecording(true);
-      setTranscription("");
       setTranslation("");
+      setStatusMessage("Recording… tap stop when you’re finished.");
     } catch (recordingError) {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setError(recordingError.message || "Could not start microphone recording.");
     }
   }
 
-  async function stopRecordingAndTranslate() {
+  // Read and delete the temporary recording, then pass its Base64 contents to the transcription endpoint.
+  async function stopRecordingAndTranscribe() {
     let recordingUri = null;
     try {
       await audioRecorder.stop();
       setRecording(false);
+      setStatusMessage("Transcribing your recording…");
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       recordingUri = audioRecorder.uri;
       if (!recordingUri) {
@@ -115,9 +148,10 @@ export default function App() {
         throw new Error("Record non-empty audio that is 10 MiB or smaller.");
       }
 
-      await translateAudio(audioBase64);
+      await transcribeAudio(audioBase64);
     } catch (recordingError) {
       setError(recordingError.message || "Could not read the microphone recording.");
+      setStatusMessage("");
     } finally {
       if (recordingUri) {
         await FileSystem.deleteAsync(recordingUri, { idempotent: true }).catch(() => {});
@@ -127,15 +161,16 @@ export default function App() {
     }
   }
 
-  async function translateAudio(audioBase64) {
+  async function transcribeAudio(audioBase64) {
     setLoading(true);
     setError("");
-    setTranscription("");
+    setStatusMessage("Transcribing your recording…");
     setTranslation("");
     try {
       const endpoint = new URL(validateApiUrl(apiUrl));
-      endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/audio`;
-      const response = await fetch(endpoint.toString(), {
+      const basePath = endpoint.pathname.replace(/\/+$/, "");
+      endpoint.pathname = `${basePath}/audio/transcription`;
+      const requestOptions = {
         method: "POST",
         headers: {
           "Accept": "application/json",
@@ -143,23 +178,109 @@ export default function App() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({ audioBase64, mimeType: "audio/mp4" })
-      });
+      };
+      let response = await fetch(endpoint.toString(), requestOptions);
+      if (response.status === 404) {
+        // Older backend deployments expose combined audio translation but not transcription-only yet.
+        endpoint.pathname = `${basePath}/audio`;
+        response = await fetch(endpoint.toString(), requestOptions);
+      }
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(body.message || body.error?.message || `Audio request failed (HTTP ${response.status}).`);
+        throw new Error(body.message || body.error?.message || `Transcription request failed (HTTP ${response.status}).`);
       }
       if (typeof body.transcription !== "string" || !body.transcription.trim()) {
         throw new Error("The API returned an empty transcription.");
       }
-      if (typeof body.translation !== "string" || !body.translation.trim()) {
-        throw new Error("The API returned an empty translation.");
-      }
-      setTranscription(body.transcription.trim());
-      setTranslation(body.translation.trim());
+      setText(body.transcription.trim());
+      setStatusMessage("Transcript ready. Review it, then translate.");
     } catch (requestError) {
       setError(requestError.message || "Could not reach the translation API.");
+      setStatusMessage("");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function toggleSpeech() {
+    if (!translation) return;
+    if (speaking) {
+      speechRequestId.current += 1;
+      speechPlayer.pause();
+      Speech.stop();
+      setSpeaking(false);
+      setStatusMessage("Speech stopped.");
+      return;
+    }
+
+    const requestId = speechRequestId.current + 1;
+    speechRequestId.current = requestId;
+    speechPlayer.pause();
+    Speech.stop();
+    setSpeaking(true);
+    setStatusMessage("Preparing Darija audio…");
+    try {
+      const endpoint = new URL(validateApiUrl(apiUrl));
+      endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/speech`;
+      const response = await fetch(endpoint.toString(), {
+        method: "POST",
+        headers: {
+          "Accept": "audio/wav",
+          "Authorization": `Basic ${encodeBasicCredentials(username, password)}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ text: translation })
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.message || body.error?.message || `Speech request failed (HTTP ${response.status}).`);
+      }
+
+      const audioBytes = new Uint8Array(await response.arrayBuffer());
+      if (!audioBytes.length) {
+        throw new Error("The speech API returned empty audio.");
+      }
+      if (!FileSystem.cacheDirectory) {
+        throw new Error("Temporary audio storage is unavailable.");
+      }
+      const fileUri = `${FileSystem.cacheDirectory}darija-speech-${Date.now()}.wav`;
+      await FileSystem.writeAsStringAsync(fileUri, fromByteArray(audioBytes), {
+        encoding: FileSystem.EncodingType.Base64
+      });
+      if (requestId !== speechRequestId.current) {
+        await FileSystem.deleteAsync(fileUri, { idempotent: true });
+        return;
+      }
+
+      const previousFileUri = speechFileUri.current;
+      speechPlayer.replace({ uri: fileUri });
+      speechFileUri.current = fileUri;
+      if (previousFileUri) {
+        await FileSystem.deleteAsync(previousFileUri, { idempotent: true }).catch(() => {});
+      }
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      speechPlayer.play();
+      setStatusMessage("Reading the Darija translation aloud…");
+    } catch {
+      if (requestId !== speechRequestId.current) return;
+      setStatusMessage("Using your device's voice because Darija audio is unavailable.");
+      Speech.speak(translation, {
+        language: "ar-MA",
+        rate: 0.92,
+        onDone: () => {
+          if (requestId !== speechRequestId.current) return;
+          setSpeaking(false);
+          setStatusMessage("Translation complete.");
+        },
+        onStopped: () => {
+          if (requestId === speechRequestId.current) setSpeaking(false);
+        },
+        onError: () => {
+          if (requestId !== speechRequestId.current) return;
+          setSpeaking(false);
+          setStatusMessage("Could not read the translation aloud.");
+        }
+      });
     }
   }
 
@@ -175,7 +296,75 @@ export default function App() {
             <View style={styles.hero}>
               <Text style={styles.eyebrow}>Moroccan Arabic</Text>
               <Text style={styles.title}>Darija Translator</Text>
-              <Text style={styles.subtitle}>Translate a phrase with your secured API.</Text>
+              <Text style={styles.subtitle}>Write or dictate a message, review it, and hear Darija aloud.</Text>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Text to translate</Text>
+              <View style={styles.textAreaContainer}>
+                <TextInput
+                  accessibilityLabel="Text to translate"
+                  accessibilityHint="Type a message or record speech, then review the text before translating."
+                  multiline
+                  onChangeText={(value) => {
+                    setText(value);
+                    setTranslation("");
+                    setError("");
+                    setStatusMessage("");
+                    if (speaking) {
+                      speechRequestId.current += 1;
+                      speechPlayer.pause();
+                      Speech.stop();
+                      setSpeaking(false);
+                    }
+                  }}
+                  placeholder="Type or dictate a message…"
+                  style={[styles.input, styles.textArea]}
+                  textAlignVertical="top"
+                  value={text}
+                />
+                <Pressable
+                  accessibilityLabel={recording ? "Stop recording" : "Record voice"}
+                  accessibilityRole="button"
+                  disabled={loading}
+                  onPress={recording ? stopRecordingAndTranscribe : startRecording}
+                  style={({ pressed }) => [
+                    styles.micButton,
+                    recording && styles.micButtonRecording,
+                    pressed && styles.buttonPressed,
+                    loading && styles.buttonDisabled
+                  ]}
+                >
+                  <Ionicons
+                    name={recording ? "stop" : "mic"}
+                    size={21}
+                    color="#ffffff"
+                  />
+                </Pressable>
+              </View>
+              <Text style={styles.helperText}>Your transcript appears here for review before translation.</Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={loading || recording}
+                onPress={translate}
+                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, (loading || recording) && styles.buttonDisabled]}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text style={styles.buttonText}>Translate to Darija</Text>
+                )}
+              </Pressable>
+              {statusMessage ? (
+                <Text accessibilityLiveRegion="polite" style={[styles.status, recording && styles.statusRecording]}>
+                  {statusMessage}
+                </Text>
+              ) : null}
+              {error ? (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {error}
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.card}>
@@ -191,6 +380,11 @@ export default function App() {
                 style={styles.input}
                 value={apiUrl}
               />
+              {__DEV__ && isPrivateLanHttpApiUrl(apiUrl) ? (
+                <Text accessibilityLiveRegion="polite" style={styles.securityWarning}>
+                  This private-LAN HTTP connection is not encrypted. Use only on a trusted network; use HTTPS in production.
+                </Text>
+              ) : null}
               <Text style={styles.label}>API username</Text>
               <TextInput
                 accessibilityLabel="API username"
@@ -213,64 +407,19 @@ export default function App() {
               />
             </View>
 
-            <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Text to translate</Text>
-              <TextInput
-                accessibilityLabel="Text to translate"
-                multiline
-                onChangeText={setText}
-                placeholder="Type a word, sentence, or message…"
-                style={[styles.input, styles.textArea]}
-                textAlignVertical="top"
-                value={text}
-              />
-              <Pressable
-                accessibilityRole="button"
-                disabled={loading || recording}
-                onPress={translate}
-                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, (loading || recording) && styles.buttonDisabled]}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.buttonText}>Translate to Darija</Text>
-                )}
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Audio to translate</Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={loading}
-                onPress={recording ? stopRecordingAndTranslate : startRecording}
-                style={({ pressed }) => [styles.button, recording && styles.recordingButton, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
-              >
-                <Text style={styles.buttonText}>{recording ? "Stop recording and translate" : "Record voice"}</Text>
-              </Pressable>
-              <Text style={styles.audioHint}>
-                {recording ? "Recording from your microphone…" : "Tap to start recording; tap again to stop and send."}
-              </Text>
-              {loading ? <ActivityIndicator color="#2456a6" /> : null}
-            </View>
-
-            {error ? (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-            ) : null}
-
             {translation ? (
               <View style={styles.result}>
-                {transcription ? (
-                  <>
-                    <Text style={styles.sectionTitle}>Detected text</Text>
-                    <Text accessibilityLabel="Detected text" style={styles.translation}>
-                      {transcription}
-                    </Text>
-                  </>
-                ) : null}
-                <Text style={styles.sectionTitle}>Translation</Text>
+                <View style={styles.resultHeader}>
+                  <Text style={styles.sectionTitle}>Translation</Text>
+                  <Pressable
+                    accessibilityLabel={speaking ? "Stop reading translation" : "Read translation aloud"}
+                    accessibilityRole="button"
+                    onPress={toggleSpeech}
+                    style={({ pressed }) => [styles.speakerButton, pressed && styles.speakerButtonPressed, speaking && styles.speakerButtonActive]}
+                  >
+                    <Ionicons name={speaking ? "volume-high" : "volume-medium"} size={22} color="#2456a6" />
+                  </Pressable>
+                </View>
                 <Text accessibilityLabel="Darija translation" style={styles.translation}>
                   {translation}
                 </Text>
@@ -283,6 +432,7 @@ export default function App() {
   );
 }
 
+// Remote servers must use HTTPS; local development may target emulator/loopback or a private LAN address.
 function validateApiUrl(value) {
   let endpoint;
   try {
@@ -296,10 +446,29 @@ function validateApiUrl(value) {
   }
   const host = endpoint.hostname.toLowerCase();
   const isLocal = ["localhost", "127.0.0.1", "::1", "[::1]", "10.0.2.2"].includes(host);
-  if (endpoint.protocol !== "https:" && !isLocal) {
+  if (endpoint.protocol !== "https:" && !isLocal && !(__DEV__ && isPrivateIpv4Address(host))) {
     throw new Error("Use HTTPS for API servers outside this device.");
   }
   return endpoint.toString();
+}
+
+function isPrivateLanHttpApiUrl(value) {
+  try {
+    const endpoint = new URL(value.trim());
+    return endpoint.protocol === "http:" && isPrivateIpv4Address(endpoint.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateIpv4Address(host) {
+  const octets = host.split(".");
+  if (octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)) {
+    return false;
+  }
+
+  const [first, second] = octets.map(Number);
+  return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
 function encodeBasicCredentials(user, pass) {
@@ -315,129 +484,3 @@ function encodeBasicCredentials(user, pass) {
   }
   return fromByteArray(Uint8Array.from(bytes));
 }
-
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: "#f3f6fb"
-  },
-  flex: {
-    flex: 1
-  },
-  content: {
-    gap: 18,
-    padding: 20,
-    paddingBottom: 36
-  },
-  hero: {
-    borderRadius: 18,
-    backgroundColor: "#173b6c",
-    padding: 22
-  },
-  eyebrow: {
-    color: "#d8e5fb",
-    fontSize: 12,
-    letterSpacing: 1.4,
-    textTransform: "uppercase"
-  },
-  title: {
-    marginTop: 6,
-    color: "#ffffff",
-    fontSize: 26,
-    fontWeight: "700"
-  },
-  subtitle: {
-    marginTop: 8,
-    color: "#e5edfc",
-    fontSize: 14
-  },
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#dfe5ef",
-    backgroundColor: "#ffffff",
-    padding: 16
-  },
-  sectionTitle: {
-    marginBottom: 12,
-    color: "#173b6c",
-    fontSize: 17,
-    fontWeight: "700"
-  },
-  label: {
-    marginBottom: 6,
-    color: "#394760",
-    fontSize: 13,
-    fontWeight: "600"
-  },
-  input: {
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#cbd3e1",
-    borderRadius: 9,
-    backgroundColor: "#ffffff",
-    color: "#172033",
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 15
-  },
-  textArea: {
-    minHeight: 130,
-    marginBottom: 14,
-    lineHeight: 22
-  },
-  button: {
-    minHeight: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 9,
-    backgroundColor: "#2456a6",
-    paddingHorizontal: 14
-  },
-  buttonPressed: {
-    backgroundColor: "#183f80"
-  },
-  buttonDisabled: {
-    opacity: 0.7
-  },
-  buttonText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "700"
-  },
-  secondaryButton: {
-    backgroundColor: "#47617f"
-  },
-  recordingButton: {
-    backgroundColor: "#a4262c"
-  },
-  audioHint: {
-    marginTop: 10,
-    color: "#526079",
-    fontSize: 13
-  },
-  selectedAudio: {
-    color: "#526173",
-    marginTop: 10
-  },
-  error: {
-    borderRadius: 9,
-    backgroundColor: "#fff0f0",
-    color: "#8b1e25",
-    padding: 12
-  },
-  result: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#d7e8dd",
-    backgroundColor: "#edf8f2",
-    padding: 16
-  },
-  translation: {
-    color: "#142a24",
-    fontSize: 20,
-    lineHeight: 32,
-    textAlign: "right",
-    writingDirection: "rtl"
-  }
-});

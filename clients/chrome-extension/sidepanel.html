@@ -4,14 +4,15 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Darija Translator</title>
-    <link rel="stylesheet" href="sidepanel.css">
-    <script src="sidepanel.js" defer></script>
+    <link rel="stylesheet" href="css/sidepanel.css">
+    <script src="js/sidepanel.js" defer></script>
   </head>
   <body>
     <main>
       <header>
         <p class="eyebrow">Moroccan Arabic</p>
         <h1>Darija Translator</h1>
+        <p class="subtitle">Speak, review, and translate with confidence.</p>
       </header>
 
       <section class="settings" aria-labelledby="settings-heading">
@@ -32,24 +33,39 @@
         <h2 id="translate-heading">Text to translate</h2>
         <form id="translation-form">
           <label class="visually-hidden" for="source-text">Text to translate</label>
-          <textarea id="source-text" rows="6" placeholder="Select text on a webpage or type here…"></textarea>
+          <div class="text-area-wrapper">
+            <textarea id="source-text" rows="6" placeholder="Select text on a webpage, type, or dictate…"></textarea>
+            <button id="audio-button" class="mic-button" type="button" aria-label="Record voice" title="Record voice">
+              <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V5a3.5 3.5 0 1 0-7 0v6a3.5 3.5 0 0 0 3.5 3.5Zm-1.75 2.7v2.05H7.5a.75.75 0 0 0 0 1.5h9a.75.75 0 0 0 0-1.5h-2.75v-2.05A6.01 6.01 0 0 0 18 11.25a.75.75 0 0 0-1.5 0A4.5 4.5 0 0 1 12 15.75a4.5 4.5 0 0 1-4.5-4.5.75.75 0 0 0-1.5 0 6.01 6.01 0 0 0 4.25 5.95Z"/>
+              </svg>
+              <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 7h10v10H7z"/>
+              </svg>
+            </button>
+          </div>
+          <p class="input-hint">Your voice transcript will appear here so you can review it before translating.</p>
+          <div class="mic-permission">
+            <button id="mic-permission-button" class="secondary" type="button">Enable microphone</button>
+            <p class="input-hint">Chrome asks for microphone access on a separate page. Allow it once, then return here to record.</p>
+          </div>
           <button id="translate-button" type="submit">Translate to Darija</button>
         </form>
       </section>
 
-      <section aria-labelledby="audio-heading">
-        <h2 id="audio-heading">Audio to translate</h2>
-        <p>Record speech with your microphone. Click again to stop and translate.</p>
-        <button id="audio-button" type="button">Record voice</button>
-      </section>
-
       <p id="status" role="status" aria-live="polite"></p>
-      <section class="result" aria-labelledby="transcription-heading">
-        <h2 id="transcription-heading">Detected text</h2>
-        <p id="transcription-result" lang="und"></p>
-      </section>
       <section class="result" aria-labelledby="result-heading">
-        <h2 id="result-heading">Translation</h2>
+        <div class="result-heading">
+          <h2 id="result-heading">Translation</h2>
+          <button id="speak-button" class="speaker-button" type="button" aria-label="Read translation aloud" aria-pressed="false" title="Read aloud" disabled>
+            <svg class="speaker-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9.25v5.5h3.25L12 18.25V5.75l-4.75 3.5H4Zm11.8-2.9a.75.75 0 0 0-1.1 1.02 6.15 6.15 0 0 1 0 9.26.75.75 0 1 0 1.1 1.02 7.65 7.65 0 0 0 0-11.3Zm2.9-2.1a.75.75 0 0 0-1.05 1.07 10.45 10.45 0 0 1 0 13.36.75.75 0 1 0 1.05 1.07 11.95 11.95 0 0 0 0-15.5Z"/>
+            </svg>
+            <svg class="speaker-stop-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 7h10v10H7z"/>
+            </svg>
+          </button>
+        </div>
         <p id="translation-result" lang="ary"></p>
       </section>
     </main>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Enable microphone — Darija Translator</title>
+    <link rel="stylesheet" href="css/mic.css">
+    <script src="js/mic.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Enable microphone access</h1>
+      <p>
+        Chrome only shows its microphone permission prompt on a normal page, so use the button below.
+        Allow access, then close this tab and return to the Darija Translator side panel to record.
+      </p>
+      <div class="actions">
+        <button id="enable-mic" type="button">Allow microphone</button>
+        <button id="close-tab" class="secondary" type="button">Close this tab</button>
+      </div>
+      <p id="mic-status" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

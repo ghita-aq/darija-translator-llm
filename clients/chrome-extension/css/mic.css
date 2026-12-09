@@ -1,0 +1,83 @@
+:root {
+  color-scheme: light;
+  font-family: Inter, "Segoe UI", sans-serif;
+  background: #f5f7fb;
+  color: #172033;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  min-height: 100vh;
+  margin: 0;
+  padding: 24px;
+  place-items: center;
+}
+
+main {
+  width: min(460px, 100%);
+  border: 1px solid #e0e5ef;
+  border-radius: 16px;
+  padding: 28px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(23, 59, 108, 0.12);
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 1.3rem;
+}
+
+p {
+  margin: 0 0 18px;
+  color: #3d4c67;
+  line-height: 1.5;
+}
+
+button {
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 16px;
+  color: #fff;
+  background: #2456a6;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #183f80;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+button.secondary {
+  color: #183f80;
+  background: #e8effb;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+#mic-status {
+  min-height: 1.4rem;
+  margin: 16px 0 0;
+  font-size: 0.9rem;
+}
+
+#mic-status.error {
+  color: #a4262c;
+}
+
+#mic-status.success {
+  color: #1d6b3a;
+}

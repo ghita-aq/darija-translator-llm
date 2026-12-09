@@ -1,0 +1,123 @@
+:root {
+    color-scheme: light;
+    color: #172033;
+    background: #f5f7fb;
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+    min-width: 320px;
+    min-height: 100vh;
+    margin: 0;
+    padding: 20px 16px 36px;
+    background: radial-gradient(circle at top left, #e5edfc 0, transparent 30rem), #f5f7fb;
+}
+
+.app-shell { display: grid; width: min(100%, 620px); gap: 16px; margin: 0 auto; }
+.hero { border-radius: 18px; padding: 22px; color: #fff; background: linear-gradient(135deg, #173b6c, #5276bd); box-shadow: 0 8px 22px rgba(23, 59, 108, .16); }
+.eyebrow { margin: 0; color: #dce8ff; font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+h1 { margin: 5px 0 0; font-size: clamp(1.55rem, 6vw, 1.9rem); line-height: 1.2; }
+.hero > p:last-child { margin: 8px 0 0; color: #e5edfc; font-size: .92rem; line-height: 1.45; }
+
+.card {
+    border: 1px solid #e0e5ef;
+    border-radius: 16px;
+    padding: 18px;
+    background: #fff;
+    box-shadow: 0 5px 16px rgba(23, 59, 108, .06);
+}
+
+h2, p { margin-top: 0; }
+h2 { margin-bottom: 12px; font-size: 1rem; }
+.settings-card { padding: 16px 18px; }
+.settings-heading { display: flex; align-items: center; gap: 12px; }
+.connection-mark { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border-radius: 50%; font-size: .9rem; font-weight: 800; }
+.connection-mark.connected { color: #236449; background: #e2f5e9; }
+.connection-mark.disconnected { color: #8b1e25; background: #fff0f0; }
+.settings-copy { min-width: 0; flex: 1; }
+.settings-copy h2 { margin: 0; color: #173b6c; font-size: .96rem; }
+.settings-copy p { margin: 4px 0 0; color: #65738a; font-size: .8rem; line-height: 1.4; }
+.connection-badge { flex: 0 0 auto; border-radius: 999px; padding: 5px 9px; font-size: .72rem; font-weight: 700; }
+.connection-badge.connected { color: #236449; background: #e2f5e9; }
+.connection-badge.disconnected { color: #8b1e25; background: #fff0f0; }
+.settings-details { margin: 13px 0 0 42px; border-top: 1px solid #edf0f5; padding-top: 10px; }
+.settings-details summary { color: #2456a6; font-size: .8rem; font-weight: 650; cursor: pointer; }
+.settings-details dl { display: grid; gap: 10px; margin: 12px 0 0; }
+.settings-details dl > div { display: grid; gap: 4px; }
+.settings-details dt { color: #65738a; font-size: .74rem; font-weight: 650; }
+.settings-details dd { margin: 0; color: #394760; font-size: .8rem; line-height: 1.4; overflow-wrap: anywhere; }
+.settings-details code { font: .78rem Consolas, monospace; }
+.configuration-error { margin: 12px 0 0; border-radius: 10px; padding: 10px 12px; color: #8b1e25; background: #fff0f0; font-size: .82rem; line-height: 1.45; }
+
+#translation-form { display: grid; gap: 10px; }
+.section-title { margin: 0; color: #173b6c; font-size: 1rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.text-area-wrapper { position: relative; }
+textarea {
+    display: block;
+    width: 100%;
+    min-height: 150px;
+    resize: vertical;
+    border: 1px solid #cbd3e1;
+    border-radius: 10px;
+    padding: 12px 58px 12px 12px;
+    color: #172033;
+    background: #fbfcff;
+    font: inherit;
+    line-height: 1.55;
+}
+textarea::placeholder { color: #8995a8; }
+textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid rgba(36, 86, 166, .3); outline-offset: 2px; }
+.mic-button {
+    position: absolute;
+    right: 10px;
+    bottom: 12px;
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    padding: 10px;
+    color: #fff;
+    background: #2456a6;
+    box-shadow: 0 5px 14px rgba(36, 86, 166, .25);
+}
+.mic-button svg, .speaker-button svg { width: 100%; height: 100%; fill: currentColor; }
+.mic-button .stop-icon, .speaker-button .speaker-stop-icon { display: none; }
+.mic-button.recording { background: #a4262c; }
+.mic-button.recording .mic-icon, .speaker-button.speaking .speaker-icon { display: none; }
+.mic-button.recording .stop-icon, .speaker-button.speaking .speaker-stop-icon { display: block; }
+.helper-text { margin: 0; color: #65738a; font-size: .78rem; line-height: 1.45; }
+button { min-height: 44px; border: 0; border-radius: 9px; padding: 11px 14px; color: #fff; background: #2456a6; font: inherit; font-weight: 700; cursor: pointer; transition: background .15s ease, transform .15s ease; }
+button:hover:not(:disabled) { transform: translateY(-1px); background: #183f80; }
+button:disabled { cursor: wait; opacity: .65; }
+.button-primary { margin-top: 2px; }
+
+.status-message { position: sticky; top: 10px; z-index: 2; display: none; min-height: 1.25rem; margin: 0; border: 1px solid #d9e4f5; border-radius: 10px; padding: 10px 12px; color: #3d4c67; background: #eef4ff; font-size: .86rem; line-height: 1.45; box-shadow: 0 6px 18px rgba(23, 59, 108, .12); }
+.status-message.visible { display: block; }
+.status-message.error { border-color: #f0cccc; color: #8b1e25; background: #fff1f1; }
+
+.result-card { border-color: #bee1cf; background: linear-gradient(145deg, #fff 0%, #effaf5 100%); }
+.result-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.result-heading .eyebrow { margin-bottom: 5px; color: #3468a8; }
+.result-heading h2 { margin: 0; color: #173b6c; font-size: 1.15rem; }
+.speaker-button { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; margin-top: -3px; border: 1px solid #d3e0f2; border-radius: 50%; padding: 9px; color: #2456a6; background: #fff; }
+.speaker-button.speaking { color: #fff; background: #a4262c; }
+.speaker-button:disabled { cursor: default; opacity: .45; }
+#translation-result { margin: 16px 0 0; border-radius: 12px; padding: 16px; color: #142a24; background: #eaf7ef; font-size: clamp(1.2rem, 5vw, 1.45rem); line-height: 1.8; text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-card audio { display: block; width: 100%; margin-top: 14px; }
+
+@media (max-width: 420px) {
+    body { padding: 14px 12px 28px; }
+    .hero { padding: 18px; }
+    .card { padding: 15px; }
+    .settings-card { padding: 14px; }
+    .settings-details { margin-left: 0; }
+    .connection-badge { padding: 5px 7px; font-size: .66rem; }
+}

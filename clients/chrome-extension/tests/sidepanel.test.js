@@ -4,11 +4,11 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const sidepanelSource = fs.readFileSync(path.join(__dirname, "..", "sidepanel.js"), "utf8");
+const sidepanelSource = fs.readFileSync(path.join(__dirname, "..", "js", "sidepanel.js"), "utf8");
 const sidepanelHtml = fs.readFileSync(path.join(__dirname, "..", "sidepanel.html"), "utf8");
 
 test("audio control records from the microphone instead of requiring an uploaded file", () => {
-  assert.match(sidepanelHtml, /id="audio-button"[^>]*>Record voice/);
+  assert.match(sidepanelHtml, /id="audio-button"[^>]*aria-label="Record voice"/);
   assert.doesNotMatch(sidepanelHtml, /type="file"/);
 });
 
@@ -21,10 +21,11 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     "#api-password",
     "#source-text",
     "#audio-button",
+    "#mic-permission-button",
     "#translate-button",
     "#status",
-    "#transcription-result",
-    "#translation-result"
+    "#translation-result",
+    "#speak-button"
   ];
   const elements = Object.fromEntries(selectors.map((selector) => [selector, createElement()]));
   const windowListeners = {};
@@ -34,14 +35,24 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     removedSelections: [],
     permissionRequests: [],
     microphoneRequests: [],
+    openedTabs: [],
+    audioElements: [],
     settings
   };
   const chrome = {
     runtime: {
+      getURL(path) {
+        return `chrome-extension://test/${path}`;
+      },
       onMessage: {
         addListener(listener) {
           state.messageListener = listener;
         }
+      }
+    },
+    tabs: {
+      create(options) {
+        state.openedTabs.push(options.url);
       }
     },
     storage: {
@@ -103,6 +114,58 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     }
   }
 
+  class MockAudio {
+    constructor(url) {
+      this.src = url;
+      this.listeners = {};
+      this.paused = false;
+      this.played = false;
+      state.audioElements.push(this);
+    }
+
+    addEventListener(name, listener) {
+      this.listeners[name] = listener;
+    }
+
+    play() {
+      this.played = true;
+      return Promise.resolve();
+    }
+
+    pause() {
+      this.paused = true;
+    }
+
+    dispatch(name) {
+      this.listeners[name]?.();
+    }
+  }
+
+  const speechSynthesis = {
+    speaking: false,
+    spoken: [],
+    cancelled: 0,
+    getVoices() {
+      return [];
+    },
+    speak(utterance) {
+      this.spoken.push(utterance);
+      this.speaking = true;
+    },
+    cancel() {
+      this.cancelled += 1;
+      this.speaking = false;
+    }
+  };
+
+  class TestURL extends URL {
+    static createObjectURL() {
+      return "blob:speech";
+    }
+
+    static revokeObjectURL() {}
+  }
+
   vm.runInNewContext(sidepanelSource, {
     document: {
       querySelector(selector) {
@@ -115,10 +178,13 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
       }
     },
     chrome,
-    URL,
+    URL: TestURL,
     TextEncoder,
     btoa,
     Blob,
+    Audio: MockAudio,
+    speechSynthesis,
+    SpeechSynthesisUtterance: class {},
     MediaRecorder: MockMediaRecorder,
     navigator: {
       mediaDevices: {
@@ -131,13 +197,14 @@ function createSidePanel({ settings = {}, pendingSelection = null, fetchResponse
     },
     fetch: async (url, options) => {
       state.fetchCalls.push({ url, options });
-      return fetchResponse();
+      return fetchResponse(url, options);
     }
   });
 
   return {
     elements,
     state,
+    speechSynthesis,
     load: () => windowListeners.DOMContentLoaded(),
     submitTranslation: () => elements["#translation-form"].listeners.submit({ preventDefault() {} }),
     startRecording: () => elements["#audio-button"].listeners.click(),
@@ -159,6 +226,13 @@ function createElement() {
     addEventListener(name, listener) {
       this.listeners[name] = listener;
     },
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    getAttribute(name) {
+      return this.attributes[name];
+    },
+    attributes: {},
     classList: {
       toggle(name, enabled) {
         classes[name] = enabled;
@@ -175,6 +249,20 @@ function successfulResponse(translation = "صباح الخير") {
       return { translation };
     }
   };
+}
+
+function speechResponse() {
+  return {
+    ok: true,
+    status: 200,
+    async blob() {
+      return new Blob(["wav-audio"], { type: "audio/wav" });
+    }
+  };
+}
+
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 test("posts text with Basic authentication and displays the translation", async () => {
@@ -198,38 +286,73 @@ test("posts text with Basic authentication and displays the translation", async 
     `Basic ${btoa("api-user:api-password")}`
   );
   assert.equal(panel.elements["#translation-result"].textContent, "صباح الخير");
+  assert.equal(panel.elements["#speak-button"].disabled, false);
   assert.equal(panel.elements["#status"].textContent, "Translation complete.");
 });
 
-test("records microphone audio and posts it with Basic authentication", async () => {
+test("transcribes microphone audio into the editor before translating", async () => {
+  let responseCount = 0;
   const panel = createSidePanel({
     settings: {
       apiUrl: "http://localhost:8080/api/translate",
       username: "api-user",
       password: "api-password"
     },
-    fetchResponse: async () => ({
-      ok: true,
-      status: 200,
-      async json() {
-        return { transcription: "Good morning", translation: "صباح الخير" };
-      }
-    })
+    fetchResponse: async () => {
+      responseCount += 1;
+      return responseCount === 1
+        ? { ok: true, status: 200, async json() { return { transcription: "Good morning" }; } }
+        : successfulResponse("صباح الخير");
+    }
   });
   await panel.load();
   await panel.startRecording();
   assert.equal(panel.state.microphoneRequests.length, 1);
   assert.equal(panel.state.microphoneRequests[0].audio, true);
-  assert.equal(panel.elements["#audio-button"].textContent, "Stop recording & translate");
+  assert.equal(panel.elements["#audio-button"].getAttribute("aria-label"), "Stop recording");
   await panel.stopRecording();
 
-  assert.equal(panel.state.fetchCalls[0].url, "http://localhost:8080/api/translate/audio");
+  assert.equal(panel.state.fetchCalls[0].url, "http://localhost:8080/api/translate/audio/transcription");
   assert.equal(panel.state.fetchCalls[0].options.body, JSON.stringify({ audioBase64: "dm9pY2U=", mimeType: "audio/webm" }));
   assert.equal(panel.state.fetchCalls[0].options.headers.Authorization, `Basic ${btoa("api-user:api-password")}`);
   assert.equal(panel.state.microphoneStopped, true);
-  assert.equal(panel.elements["#transcription-result"].textContent, "Good morning");
+  assert.equal(panel.elements["#source-text"].value, "Good morning");
+  assert.equal(panel.elements["#translation-result"].textContent, "");
+  assert.equal(panel.elements["#status"].textContent, "Transcript ready. Review it, then translate.");
+
+  await panel.submitTranslation();
+
+  assert.equal(panel.state.fetchCalls.length, 2);
+  assert.equal(panel.state.fetchCalls[1].url, "http://localhost:8080/api/translate");
+  assert.equal(panel.state.fetchCalls[1].options.body, JSON.stringify({ text: "Good morning" }));
   assert.equal(panel.elements["#translation-result"].textContent, "صباح الخير");
-  assert.equal(panel.elements["#status"].textContent, "Audio translation complete.");
+});
+
+test("falls back to the combined audio route when transcription is unavailable", async () => {
+  let responseCount = 0;
+  const panel = createSidePanel({
+    settings: {
+      apiUrl: "http://localhost:8080/api/translate",
+      username: "api-user",
+      password: "api-password"
+    },
+    fetchResponse: async () => {
+      responseCount += 1;
+      return responseCount === 1
+        ? { ok: false, status: 404, async json() { return {}; } }
+        : { ok: true, status: 200, async json() { return { transcription: "Good morning", translation: "صباح الخير" }; } };
+    }
+  });
+  await panel.load();
+  await panel.startRecording();
+  await panel.stopRecording();
+
+  assert.deepEqual(panel.state.fetchCalls.map(({ url }) => url), [
+    "http://localhost:8080/api/translate/audio/transcription",
+    "http://localhost:8080/api/translate/audio"
+  ]);
+  assert.equal(panel.elements["#source-text"].value, "Good morning");
+  assert.equal(panel.elements["#status"].textContent, "Transcript ready. Review it, then translate.");
 });
 
 test("reports microphone permission failures without making an audio request", async () => {
@@ -249,7 +372,10 @@ test("reports microphone permission failures without making an audio request", a
   await panel.startRecording();
 
   assert.equal(panel.state.fetchCalls.length, 0);
-  assert.equal(panel.elements["#status"].textContent, "Microphone permission was denied. Allow microphone access and try again.");
+  assert.equal(
+    panel.elements["#status"].textContent,
+    "Microphone access is blocked. Click “Enable microphone”, allow access, then try again."
+  );
   assert.equal(panel.elements["#status"].classes.error, true);
 });
 
@@ -372,6 +498,77 @@ test("rejects blank input without making an API request", async () => {
 
   assert.equal(panel.state.fetchCalls.length, 0);
   assert.equal(panel.elements["#status"].textContent, "Enter or select some text to translate.");
+});
+
+test("opens the dedicated microphone permission page", async () => {
+  const panel = createSidePanel({ fetchResponse: async () => successfulResponse() });
+  await panel.load();
+
+  panel.elements["#mic-permission-button"].listeners.click();
+
+  assert.deepEqual(panel.state.openedTabs, ["chrome-extension://test/mic.html"]);
+});
+
+test("reads the translation through the speech endpoint and stops on a second click", async () => {
+  const panel = createSidePanel({
+    settings: {
+      apiUrl: "http://localhost:8080/api/translate",
+      username: "api-user",
+      password: "api-password"
+    },
+    fetchResponse: async (url) => (url.endsWith("/speech") ? speechResponse() : successfulResponse())
+  });
+  await panel.load();
+  panel.elements["#source-text"].value = "Good morning";
+  await panel.submitTranslation();
+
+  panel.elements["#speak-button"].listeners.click();
+  await flush();
+
+  const speechCall = panel.state.fetchCalls.find(({ url }) => url.endsWith("/speech"));
+  assert.ok(speechCall);
+  assert.equal(speechCall.url, "http://localhost:8080/api/translate/speech");
+  assert.equal(speechCall.options.body, JSON.stringify({ text: "صباح الخير" }));
+  assert.equal(speechCall.options.headers.Authorization, `Basic ${btoa("api-user:api-password")}`);
+  assert.equal(panel.state.audioElements.length, 1);
+  assert.equal(panel.state.audioElements[0].played, true);
+  assert.equal(panel.elements["#speak-button"].classes.speaking, true);
+  assert.equal(panel.elements["#speak-button"].getAttribute("aria-label"), "Stop reading translation");
+  assert.equal(panel.elements["#status"].textContent, "Reading the Darija translation aloud…");
+
+  panel.elements["#speak-button"].listeners.click();
+  await flush();
+
+  assert.equal(panel.state.audioElements[0].paused, true);
+  assert.equal(panel.elements["#speak-button"].classes.speaking, false);
+  assert.equal(panel.elements["#speak-button"].getAttribute("aria-label"), "Read translation aloud");
+  assert.equal(panel.elements["#status"].textContent, "Stopped reading.");
+});
+
+test("falls back to the browser Arabic voice when speech audio is unavailable", async () => {
+  const panel = createSidePanel({
+    settings: {
+      apiUrl: "http://localhost:8080/api/translate",
+      username: "api-user",
+      password: "api-password"
+    },
+    fetchResponse: async (url) => {
+      if (url.endsWith("/speech")) {
+        return { ok: false, status: 502, async json() { return {}; } };
+      }
+      return successfulResponse();
+    }
+  });
+  await panel.load();
+  panel.elements["#source-text"].value = "Good morning";
+  await panel.submitTranslation();
+
+  panel.elements["#speak-button"].listeners.click();
+  await flush();
+
+  assert.equal(panel.speechSynthesis.spoken.length, 1);
+  assert.equal(panel.elements["#speak-button"].classes.speaking, true);
+  assert.equal(panel.elements["#status"].textContent, "Reading with your browser's Arabic voice…");
 });
 
 function normalize(value) {

@@ -1,3 +1,5 @@
+"""Command-line client for the shared authenticated Darija translation API."""
+
 import argparse
 import base64
 import io
@@ -26,6 +28,7 @@ class TranslationError(Exception):
 
 @dataclass(frozen=True)
 class ApiConfig:
+    """API URL and credentials loaded from the current process environment."""
     url: str
     username: str
     password: str
@@ -60,6 +63,7 @@ class ApiConfig:
 
 
 def translate_text(text, config):
+    """Validate settings, send one text request, and return a non-empty translation."""
     if not text.strip():
         raise TranslationError("Enter some text to translate.")
     config.validate()
@@ -103,6 +107,7 @@ def translate_text(text, config):
 
 
 def record_microphone_audio(input_fn=None, audio_module=None):
+    """Capture mono WAV audio in memory, stopping when the user presses Enter again."""
     if input_fn is None:
         input_fn = input
     if audio_module is None:
@@ -156,6 +161,7 @@ def record_microphone_audio(input_fn=None, audio_module=None):
 
 
 def transcribe_and_translate_audio(audio, mime_type, config):
+    """Send bounded, supported microphone audio to the API and return transcript plus translation."""
     config.validate()
     if not audio:
         raise TranslationError("The microphone recording must not be empty.")
